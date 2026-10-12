@@ -1,4 +1,5 @@
 import { MODES } from '../constants.js'
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator.js'
 
 /**
  * ModeToggle — pill-shaped Python / Pandas switcher with vector icons.
@@ -8,8 +9,10 @@ import { MODES } from '../constants.js'
  *   onChange — callback(newMode: string)
  */
 export default function ModeToggle({ mode, onChange }) {
+  const { containerRef, indicatorStyle } = useSlidingIndicator(mode)
   return (
-    <div className="mode-toggle-group" role="tablist" aria-label="Mode switcher">
+    <div className="mode-toggle-group" role="tablist" aria-label="Mode switcher" ref={containerRef}>
+      <div className="segment-indicator" style={indicatorStyle} aria-hidden="true" />
       {Object.entries(MODES).map(([key, cfg]) => {
         const isActive = mode === key
         return (
@@ -18,6 +21,7 @@ export default function ModeToggle({ mode, onChange }) {
             type="button"
             role="tab"
             aria-selected={isActive}
+            data-key={key}
             className={`mode-btn ${isActive ? 'active' : ''}`}
             onClick={() => onChange(key)}
           >

@@ -1,3 +1,5 @@
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator.js'
+
 /**
  * ThemeSwitch — Dark / Light pill toggle, shared by the header and the toolbar.
  *
@@ -6,10 +8,13 @@
  *   onChange — callback(newTheme: string)
  */
 export default function ThemeSwitch({ theme, onChange }) {
+  const { containerRef, indicatorStyle } = useSlidingIndicator(theme)
   return (
-    <div className="theme-switch" role="group" aria-label="Theme toggle">
+    <div className="theme-switch" role="group" aria-label="Theme toggle" ref={containerRef}>
+      <div className="segment-indicator segment-indicator--pill" style={indicatorStyle} aria-hidden="true" />
       <button
         type="button"
+        data-key="dark"
         className={`theme-btn ${theme === 'dark' ? 'active' : ''}`}
         onClick={() => onChange('dark')}
         title="Dark Theme"
@@ -21,6 +26,7 @@ export default function ThemeSwitch({ theme, onChange }) {
       </button>
       <button
         type="button"
+        data-key="light"
         className={`theme-btn ${theme === 'light' ? 'active' : ''}`}
         onClick={() => onChange('light')}
         title="Light Theme"

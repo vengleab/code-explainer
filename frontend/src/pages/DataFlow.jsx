@@ -281,6 +281,18 @@ export default function DataFlow({
 
     useEffect(() => {
         if (!running) return;
+        // This rAF sweep is the longest-running motion on the page — CSS's own
+        // `prefers-reduced-motion` rule can't reach it, so it's handled here:
+        // jump straight to the finished state instead of animating.
+        const prefersReducedMotion =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (prefersReducedMotion) {
+            acc.current = maxTotal;
+            setEl(maxTotal);
+            setRunning(false);
+            return;
+        }
         last.current = performance.now();
         const tick = (now) => {
             acc.current += (now - last.current) * speed;
@@ -364,6 +376,11 @@ export default function DataFlow({
                 idx[q] = nearest(img[p], img[p + 1], img[p + 2]);
             }
             frames.push(idx);
+
+            // Yield every few frames so this doesn't block the main thread for
+            // the whole encode — without it the UI (including in-progress
+            // playback) freezes until all ~nFrames are done.
+            if (k % 6 === 5) await new Promise((r) => setTimeout(r, 0));
         }
 
         const bytes = encodeGIF(totalW, totalH, palette, frames, Math.round(dt / 10));

@@ -204,8 +204,19 @@ export default function NumpyVisualizer({
   const [stepIndex, setStepIndex] = useState(0);
   const animProgressRef = useRef(0);
   const isScrubbingRef = useRef(false);
+  // Read inside the rAF loop via ref, not the dependency array — otherwise
+  // every tick of the speed slider (or auto-replay toggle) tears down and
+  // rebuilds the whole render effect (cancels the frame, re-creates every
+  // draw closure) instead of just picking up the new value next frame.
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const isAutoReplayRef = useRef(isAutoReplay);
+  isAutoReplayRef.current = isAutoReplay;
   const [isLaserActive, setIsLaserActive] = useState(false);
-  const [laserPos, setLaserPos] = useState({ x: 50, y: 50, visible: false });
+  // Position/visibility are written straight to the DOM node on every
+  // mousemove instead of through React state — state would force a
+  // reconciliation of the whole page on every pointer move.
+  const laserRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -266,6 +277,12 @@ export default function NumpyVisualizer({
 
     const C_ = getC_(theme);
     const isDark = theme === 'dark';
+    // The sweep/reveal animation is the longest-running motion on this page —
+    // CSS's own `prefers-reduced-motion` rule can't reach canvas drawing, so
+    // it's handled here: jump straight to the end state instead of animating.
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const dpr = window.devicePixelRatio || 2;
     canvas.width = CW * dpr;
     canvas.height = CH * dpr;
@@ -704,10 +721,15 @@ export default function NumpyVisualizer({
 
       if (isScrubbingRef.current) {
         anim = animProgressRef.current;
+      } else if (prefersReducedMotion) {
+        // Skip the sweep entirely — show the finished state, no auto-replay loop.
+        anim = 1;
+        animProgressRef.current = anim;
+        setStepIndex(100);
       } else {
-        anim = anim + 0.012 * speed;
+        anim = anim + 0.012 * speedRef.current;
         if (anim >= 1) {
-          if (isAutoReplay) {
+          if (isAutoReplayRef.current) {
             anim = 0;
           } else {
             anim = 1;
@@ -740,7 +762,7 @@ export default function NumpyVisualizer({
 
       ctx.restore();
 
-      if (isPlaying && (anim < 1 || isAutoReplay) && !isScrubbingRef.current) {
+      if (isPlaying && !prefersReducedMotion && (anim < 1 || isAutoReplayRef.current) && !isScrubbingRef.current) {
         animationFrameId = requestAnimationFrame(renderFrame);
       }
     };
@@ -750,7 +772,7 @@ export default function NumpyVisualizer({
     return () => {
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [viz, speed, replayKey, loading, theme, isPlaying]);
+  }, [viz, replayKey, loading, theme, isPlaying]);
 
   // ── Actions ────────────────────────────────────────────────────────────
   const handleReplay = () => {
@@ -818,15 +840,17 @@ export default function NumpyVisualizer({
   };
 
   const handleMouseMove = (e) => {
-    if (!isLaserActive || !canvasRef.current) return;
+    if (!isLaserActive || !canvasRef.current || !laserRef.current) return;
     const rect = canvasRef.current.parentElement.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
     const y = ((e.clientY - rect.top) / rect.height) * 100;
-    setLaserPos({ x, y, visible: true });
+    laserRef.current.style.left = `${x}%`;
+    laserRef.current.style.top = `${y}%`;
+    laserRef.current.style.display = 'block';
   };
 
   const handleMouseLeave = () => {
-    setLaserPos((prev) => ({ ...prev, visible: false }));
+    if (laserRef.current) laserRef.current.style.display = 'none';
   };
 
   const toggleFullscreen = () => {
@@ -1043,10 +1067,11 @@ export default function NumpyVisualizer({
           onMouseLeave={handleMouseLeave}
         >
           <canvas ref={canvasRef} />
-          {isLaserActive && laserPos.visible && (
+          {isLaserActive && (
             <div
+              ref={laserRef}
               className="virtual-laser-pointer"
-              style={{ left: `${laserPos.x}%`, top: `${laserPos.y}%` }}
+              style={{ left: '50%', top: '50%', display: 'none' }}
             />
           )}
 
@@ -1245,7 +1270,7 @@ export default function NumpyVisualizer({
         <div className="actions-row">
           <button type="button" className="secondary" onClick={handleCopyImage} title="Copy Canvas Image to Clipboard">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
             </svg>
             Copy GIF
           </button>

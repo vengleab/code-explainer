@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import CodeEditor from '../components/CodeEditor.jsx';
 import { fetchPandasModel } from '../services/api.js';
-import { getC_, heat, fmt, colorExpr } from '../utils/visualizer.jsx';
+import { getC_, fmt, colorExpr } from '../utils/visualizer.jsx';
 
 const CW = 960;
 const CH = 560;
@@ -161,8 +161,19 @@ export default function PandasVisualizer({
   const [stepIndex, setStepIndex] = useState(0);
   const animProgressRef = useRef(0);
   const isScrubbingRef = useRef(false);
+  // Read inside the rAF loop via ref, not the dependency array — otherwise
+  // every tick of the speed slider (or auto-replay toggle) tears down and
+  // rebuilds the whole render effect (cancels the frame, re-creates every
+  // draw closure) instead of just picking up the new value next frame.
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const isAutoReplayRef = useRef(isAutoReplay);
+  isAutoReplayRef.current = isAutoReplay;
   const [isLaserActive, setIsLaserActive] = useState(false);
-  const [laserPos, setLaserPos] = useState({ x: 50, y: 50, visible: false });
+  // Position/visibility are written straight to the DOM node on every
+  // mousemove instead of through React state — state would force a
+  // reconciliation of the whole page on every pointer move.
+  const laserRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -221,6 +232,12 @@ export default function PandasVisualizer({
 
     const C_ = getC_(theme);
     const isDark = theme === 'dark';
+    // The sweep/reveal animation is the longest-running motion on this page —
+    // CSS's own `prefers-reduced-motion` rule can't reach canvas drawing, so
+    // it's handled here: jump straight to the end state instead of animating.
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const dpr = window.devicePixelRatio || 2;
     canvas.width = CW * dpr;
     canvas.height = CH * dpr;
@@ -272,61 +289,41 @@ export default function PandasVisualizer({
       ctx.restore();
     };
 
-    // Series/DataFrame Cell with inner Index Chip Badge
-    const drawSeriesCell = (x, y, w, h, idxLabel, val, fillCol, ring, txtVal) => {
+    // ── Jupyter-style table painting ──────────────────────────────────
+    // Tables read the way a notebook renders df / Series: no cell boxes or heat
+    // colours, bold index and column labels, right-aligned values, a rule under
+    // the header and zebra-striped rows. The only colour left is one soft wash
+    // that marks which cells an expression selected.
+    const TABLE_SANS = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif';
+    const PAD = 10;
+    const stripeFill = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
+    const selectFill = isDark ? 'rgba(56, 189, 248, 0.16)' : 'rgba(106, 155, 204, 0.20)';
+    const ruleCol = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 0, 0, 0.22)';
+
+    const isMissing = (v) => v === 'NaN' || v === null || v === undefined || (typeof v === 'number' && isNaN(v));
+
+    const tableText = (s, x, y, { bold = false, align = 'right', col = C_.dark, size = 13 } = {}) => {
       ctx.save();
-      const isNan = txtVal === 'NaN' || txtVal === null || (typeof txtVal === 'number' && isNaN(txtVal));
-      if (ring) {
-        ctx.strokeStyle = ring;
-        ctx.lineWidth = 2.4;
-      } else {
-        ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : '#e8e6dc';
-        ctx.lineWidth = 1;
-      }
-      ctx.fillStyle = isNan ? (isDark ? 'rgb(60, 30, 35)' : 'rgb(253, 242, 240)') : `rgb(${fillCol[0]},${fillCol[1]},${fillCol[2]})`;
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, 6);
-      else ctx.rect(x + 1.5, y + 1.5, w - 3, h - 3);
-      ctx.fill();
-      ctx.stroke();
-
-      // Index Chip Badge (inner pill)
-      const chipW = Math.min(38, w * 0.35);
-      ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.85)';
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x + 5, y + 5, chipW, h - 10, 4);
-      else ctx.rect(x + 5, y + 5, chipW, h - 10);
-      ctx.fill();
-
-      ctx.fillStyle = C_.dark;
-      ctx.font = `600 ${Math.min(13, h * 0.38)}px var(--font-mono), monospace`;
-      ctx.textAlign = 'center';
+      ctx.fillStyle = col;
+      ctx.font = `${bold ? '700' : '400'} ${size}px ${TABLE_SANS}`;
+      ctx.textAlign = align;
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(idxLabel), x + 5 + chipW / 2, y + h / 2);
-
-      // Value section
-      if (txtVal !== undefined && txtVal !== '') {
-        ctx.fillStyle = isNan ? C_.nan : C_.dark;
-        ctx.font = `${isNan ? '600' : '500'} ${Math.min(14, h * 0.38)}px var(--font-mono), monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(isNan ? 'NaN' : String(fmt(txtVal)), x + 5 + chipW + (w - 5 - chipW) / 2, y + h / 2);
-      }
+      ctx.fillText(s, x, y);
       ctx.restore();
     };
 
-    const getMinMax = (dfData) => {
-      let lo = Infinity, hi = -Infinity;
-      for (const row of dfData) {
-        for (const val of row) {
-          if (typeof val === 'number' && !isNaN(val)) {
-            if (val < lo) lo = val;
-            if (val > hi) hi = val;
-          }
-        }
+    // One Series row: bold index on the left, value right-aligned.
+    const drawSeriesCell = (x, y, w, h, idxLabel, txtVal, stripe) => {
+      if (stripe) {
+        ctx.save();
+        ctx.fillStyle = stripeFill;
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
       }
-      if (!Number.isFinite(lo)) return { lo: 0, hi: 100 };
-      return { lo, hi };
+      tableText(String(idxLabel), x + PAD, y + h / 2, { bold: true, align: 'left' });
+      if (txtVal !== undefined && txtVal !== '') {
+        tableText(isMissing(txtVal) ? 'NaN' : String(fmt(txtVal)), x + w - PAD, y + h / 2);
+      }
     };
 
     // ── Single DataFrame Table Renderer ─────────────────────────────────
@@ -334,123 +331,82 @@ export default function PandasVisualizer({
       const cols = dfDict.columns;
       const rows = dfDict.data;
       const idxs = dfDict.index;
-      const { lo, hi } = getMinMax(rows);
 
-      const cellW = Math.min(74, Math.max(52, (CW * 0.40) / (cols.length + 1)));
+      const cellW = Math.min(80, Math.max(56, (CW * 0.40) / (cols.length + 1)));
       const cellH = Math.min(38, (CH - 160) / (rows.length + 2));
+      const size = Math.min(13, cellH * 0.38);
+      const totalW = (cols.length + 1) * cellW;
 
       label(ox, oy - 10, `${title}  (${rows.length}×${cols.length})`, titleColor || C_.mid);
 
-      const headerCol = isDark ? [45, 55, 72] : [228, 226, 218];
-      // Index header chip
+      const rowSel = (i) => !activeRows || activeRows.length === 0 || activeRows.includes(i);
+      const colSel = (j) => !activeCols || activeCols.length === 0 || activeCols.includes(j);
+      const hasSel = Boolean((activeRows && activeRows.length) || (activeCols && activeCols.length));
+
+      // Zebra stripes, then the selection wash on top.
       ctx.save();
-      ctx.fillStyle = `rgb(${headerCol[0]},${headerCol[1]},${headerCol[2]})`;
-      ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : '#e8e6dc';
-      ctx.lineWidth = 1;
+      for (let i = 0; i < rows.length; i++) {
+        if (i % 2 === 1) {
+          ctx.fillStyle = stripeFill;
+          ctx.fillRect(ox, oy + (i + 1) * cellH, totalW, cellH);
+        }
+      }
+      if (hasSel) {
+        ctx.fillStyle = selectFill;
+        for (let j = 0; j < cols.length; j++) {
+          if (colSel(j)) ctx.fillRect(ox + (j + 1) * cellW, oy, cellW, cellH);
+        }
+        for (let i = 0; i < rows.length; i++) {
+          if (!rowSel(i)) continue;
+          const ry = oy + (i + 1) * cellH;
+          ctx.fillRect(ox, ry, cellW, cellH);
+          for (let j = 0; j < cols.length; j++) {
+            if (colSel(j)) ctx.fillRect(ox + (j + 1) * cellW, ry, cellW, cellH);
+          }
+        }
+      }
+
+      // Rule under the header row.
+      ctx.strokeStyle = ruleCol;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(ox + 1.5, oy + 1.5, cellW - 3, cellH - 3, 4);
-      else ctx.rect(ox + 1.5, oy + 1.5, cellW - 3, cellH - 3);
-      ctx.fill();
+      ctx.moveTo(ox, oy + cellH);
+      ctx.lineTo(ox + totalW, oy + cellH);
       ctx.stroke();
-      ctx.fillStyle = C_.mid;
-      ctx.font = `${Math.min(12, cellH * 0.35)}px var(--font-sans), sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('idx', ox + cellW / 2, oy + cellH / 2);
       ctx.restore();
 
+      // Column labels
       for (let j = 0; j < cols.length; j++) {
-        const isColInSel = activeCols === null || activeCols.length === 0 || activeCols.includes(j);
-        const colBg = isColInSel ? (isDark ? [40, 60, 90] : [218, 226, 235]) : headerCol;
-        ctx.save();
-        ctx.fillStyle = `rgb(${colBg[0]},${colBg[1]},${colBg[2]})`;
-        ctx.strokeStyle = isColInSel ? C_.orange : (isDark ? 'rgba(255, 255, 255, 0.12)' : '#e8e6dc');
-        ctx.lineWidth = isColInSel ? 1.8 : 1;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(ox + (j + 1) * cellW + 1.5, oy + 1.5, cellW - 3, cellH - 3, 4);
-        else ctx.rect(ox + (j + 1) * cellW + 1.5, oy + 1.5, cellW - 3, cellH - 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = isColInSel ? C_.dark : C_.mid;
-        ctx.font = `${Math.min(12, cellH * 0.35)}px var(--font-sans), sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(cols[j], ox + (j + 1) * cellW + cellW / 2, oy + cellH / 2);
-        ctx.restore();
+        const dim = hasSel && !colSel(j);
+        tableText(String(cols[j]), ox + (j + 2) * cellW - PAD, oy + cellH / 2, {
+          bold: true, col: dim ? C_.mid : C_.dark, size,
+        });
       }
 
       const din = rows.length + cols.length;
       const front = progress * (din + 2);
 
       for (let i = 0; i < rows.length; i++) {
-        const ry = oy + (i + 1) * cellH;
-        const rowInSel = activeRows === null || activeRows.length === 0 || activeRows.includes(i);
-        const idxCol = rowInSel ? (isDark ? [35, 45, 60] : [236, 234, 228]) : (isDark ? [25, 33, 48] : [245, 243, 238]);
+        const cy = oy + (i + 1) * cellH + cellH / 2;
+        const rIn = rowSel(i);
 
-        // Index cell
-        ctx.save();
-        ctx.fillStyle = `rgb(${idxCol[0]},${idxCol[1]},${idxCol[2]})`;
-        ctx.strokeStyle = rowInSel ? C_.orange : (isDark ? 'rgba(255, 255, 255, 0.12)' : '#e8e6dc');
-        ctx.lineWidth = rowInSel ? 1.5 : 1;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(ox + 1.5, ry + 1.5, cellW - 3, cellH - 3, 4);
-        else ctx.rect(ox + 1.5, ry + 1.5, cellW - 3, cellH - 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = rowInSel ? C_.dark : C_.mid;
-        ctx.font = `${Math.min(12, cellH * 0.34)}px var(--font-mono), monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(idxs[i] ?? i), ox + cellW / 2, ry + cellH / 2);
-        ctx.restore();
+        tableText(String(idxs[i] ?? i), ox + PAD, cy, {
+          bold: true, align: 'left', col: hasSel && !rIn ? C_.mid : C_.dark, size,
+        });
 
         for (let j = 0; j < cols.length; j++) {
-          const colInSel = activeCols === null || activeCols.length === 0 || activeCols.includes(j);
-          const cellInSel = rowInSel && colInSel;
-
           const val = rows[i][j];
-          const d = i + j;
-          const on = d <= front;
-
-          let col;
-          let ring = null;
-          let rw = 1;
-          let tcol = C_.dark;
-
-          if (!cellInSel) {
-            col = isDark ? [30, 41, 59] : [236, 234, 228];
-            tcol = C_.mid;
-          } else {
-            col = typeof val === 'number' ? heat(val, lo, hi, isDark) : (isDark ? [40, 55, 75] : [242, 238, 226]);
-            ring = C_.orange;
-            rw = 1.8;
-            tcol = C_.dark;
-          }
-
-          ctx.save();
-          ctx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
-          ctx.strokeStyle = ring || (isDark ? 'rgba(255, 255, 255, 0.12)' : '#e8e6dc');
-          ctx.lineWidth = rw;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(ox + (j + 1) * cellW + 1.5, ry + 1.5, cellW - 3, cellH - 3, 4);
-          else ctx.rect(ox + (j + 1) * cellW + 1.5, ry + 1.5, cellW - 3, cellH - 3);
-          ctx.fill();
-          ctx.stroke();
-
-          if (on && val !== null && val !== undefined && val !== '') {
-            const isNan = val === 'NaN' || val === null || (typeof val === 'number' && isNaN(val));
-            ctx.fillStyle = isNan ? C_.nan : tcol;
-            ctx.font = `${Math.min(13, cellH * 0.34)}px var(--font-mono), monospace`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(isNan ? 'NaN' : String(fmt(val)), ox + (j + 1) * cellW + cellW / 2, ry + cellH / 2);
-          }
-          ctx.restore();
+          const on = i + j <= front;
+          if (!on || val === '' || val === undefined) continue;
+          const inSel = !hasSel || (rIn && colSel(j));
+          tableText(isMissing(val) ? 'NaN' : String(fmt(val)), ox + (j + 2) * cellW - PAD, cy, {
+            col: inSel ? C_.dark : C_.mid, size,
+          });
         }
       }
 
       return {
-        width: (cols.length + 1) * cellW,
+        width: totalW,
         height: (rows.length + 1) * cellH,
         cellW,
         cellH,
@@ -459,11 +415,10 @@ export default function PandasVisualizer({
 
     // ── Two Input Index Alignment Renderer (a + b) ─────────────────────
     const drawAlign = (nameA, dfA, nameB, dfB, resDf, progress) => {
-      const cellW = 160;
-      const cellH = 44;
-      const gap = 12;
+      const cellW = 120;
+      const cellH = 34;
       const colX_a = 54;
-      const colX_b = 260;
+      const colX_b = 230;
       const colX_out = CW - 54 - cellW;
 
       const rowsA = dfA.data;
@@ -474,32 +429,26 @@ export default function PandasVisualizer({
       const resRows = resDf.data;
       const resIdx = resDf.index;
 
-      const topA = (CH - 100 - rowsA.length * (cellH + gap)) / 2 + 40;
-      const topB = (CH - 100 - rowsB.length * (cellH + gap)) / 2 + 40;
-      const topU = (CH - 100 - resRows.length * (cellH + gap)) / 2 + 40;
+      const topA = (CH - 100 - rowsA.length * cellH) / 2 + 40;
+      const topB = (CH - 100 - rowsB.length * cellH) / 2 + 40;
+      const topU = (CH - 100 - resRows.length * cellH) / 2 + 40;
 
       label(colX_a, topA - 14, nameA, C_.mid, 15);
       label(colX_b, topB - 14, nameB, C_.mid, 15);
-      label(colX_out, topU - 14, `${viz.target.out} = ${viz.target.expr} (index union)`, C_.orange, 14);
+      label(colX_out, topU - 14, `${viz.target.out} = ${viz.target.expr} (index union)`, C_.dark, 14);
 
-      // Draw Series A
       for (let i = 0; i < rowsA.length; i++) {
-        const val = rowsA[i][0];
-        const iy = topA + i * (cellH + gap);
-        drawSeriesCell(colX_a, iy, cellW, cellH, idxA[i], val, heat(val, 0, 100, isDark), null, val);
+        drawSeriesCell(colX_a, topA + i * cellH, cellW, cellH, idxA[i], rowsA[i][0], i % 2 === 1);
       }
 
-      // Draw Series B
       for (let i = 0; i < rowsB.length; i++) {
-        const val = rowsB[i][0];
-        const iy = topB + i * (cellH + gap);
-        drawSeriesCell(colX_b, iy, cellW, cellH, idxB[i], val, heat(val, 0, 100, isDark), null, val);
+        drawSeriesCell(colX_b, topB + i * cellH, cellW, cellH, idxB[i], rowsB[i][0], i % 2 === 1);
       }
 
       // Draw Output Rows and Index Match Arrows
       for (let k = 0; k < resRows.length; k++) {
         const lab = resIdx[k];
-        const oy = topU + k * (cellH + gap) + cellH / 2;
+        const oy = topU + k * cellH + cellH / 2;
         const ai = idxA.indexOf(lab);
         const bi = idxB.indexOf(lab);
         const inA = ai !== -1;
@@ -507,30 +456,28 @@ export default function PandasVisualizer({
         const both = inA && inB;
 
         const t = Math.max(0, Math.min(1, progress * resRows.length - k));
+        // Matched on both sides = blue; only one side has the label (result is NaN) = grey.
+        const arrowCol = both ? C_.blue : C_.mid;
 
         if (inA) {
-          const ay = topA + ai * (cellH + gap) + cellH / 2;
-          arrow(colX_a + cellW, ay, colX_out, oy, t, both ? C_.green : C_.nan, 2.2, true);
+          const ay = topA + ai * cellH + cellH / 2;
+          arrow(colX_a + cellW, ay, colX_out, oy, t, arrowCol, 1.8, true);
         }
         if (inB) {
-          const by = topB + bi * (cellH + gap) + cellH / 2;
-          arrow(colX_b + cellW, by, colX_out, oy, t, both ? C_.green : C_.nan, 2.2, true);
+          const by = topB + bi * cellH + cellH / 2;
+          arrow(colX_b + cellW, by, colX_out, oy, t, arrowCol, 1.8, true);
         }
 
-        const val = resRows[k][0];
-        const shown = t >= 1;
-        const fillCol = shown ? (both ? heat(val, 0, 100, isDark) : (isDark ? [55, 35, 40] : [247, 235, 232])) : (isDark ? [30, 41, 59] : [236, 234, 228]);
-        drawSeriesCell(colX_out, topU + k * (cellH + gap), cellW, cellH, lab, val, fillCol, shown ? (both ? C_.green : C_.nan) : null, shown ? val : '');
+        drawSeriesCell(colX_out, topU + k * cellH, cellW, cellH, lab, t >= 1 ? resRows[k][0] : '', k % 2 === 1);
       }
     };
 
     // ── Two Input Concat Renderer (pd.concat([a, b])) ─────────────────
     const drawConcat = (nameA, dfA, nameB, dfB, resDf, progress) => {
-      const cellW = 160;
-      const cellH = 44;
-      const gap = 12;
+      const cellW = 120;
+      const cellH = 34;
       const colX_a = 54;
-      const colX_b = 260;
+      const colX_b = 230;
       const colX_out = CW - 54 - cellW;
 
       const rowsA = dfA.data;
@@ -541,53 +488,41 @@ export default function PandasVisualizer({
       const resRows = resDf.data;
       const resIdx = resDf.index;
 
-      const topA = (CH - 100 - rowsA.length * (cellH + gap)) / 2 + 40;
-      const topB = (CH - 100 - rowsB.length * (cellH + gap)) / 2 + 40;
-      const topU = (CH - 100 - resRows.length * (cellH + gap)) / 2 + 40;
+      const topA = (CH - 100 - rowsA.length * cellH) / 2 + 40;
+      const topB = (CH - 100 - rowsB.length * cellH) / 2 + 40;
+      const topU = (CH - 100 - resRows.length * cellH) / 2 + 40;
 
       label(colX_a, topA - 14, nameA, C_.mid, 15);
       label(colX_b, topB - 14, nameB, C_.mid, 15);
-      label(colX_out, topU - 14, `concat([${nameA}, ${nameB}]) (stacks rows)`, C_.blue, 14);
+      label(colX_out, topU - 14, `concat([${nameA}, ${nameB}]) (stacks rows)`, C_.dark, 14);
 
-      // Draw Series A
       for (let i = 0; i < rowsA.length; i++) {
-        const val = rowsA[i][0];
-        const iy = topA + i * (cellH + gap);
-        drawSeriesCell(colX_a, iy, cellW, cellH, idxA[i], val, heat(val, 0, 100, isDark), null, val);
+        drawSeriesCell(colX_a, topA + i * cellH, cellW, cellH, idxA[i], rowsA[i][0], i % 2 === 1);
       }
 
-      // Draw Series B
       for (let i = 0; i < rowsB.length; i++) {
-        const val = rowsB[i][0];
-        const iy = topB + i * (cellH + gap);
-        drawSeriesCell(colX_b, iy, cellW, cellH, idxB[i], val, heat(val, 0, 100, isDark), null, val);
+        drawSeriesCell(colX_b, topB + i * cellH, cellW, cellH, idxB[i], rowsB[i][0], i % 2 === 1);
       }
 
       // Draw Output Rows and Stack Arrows
       for (let k = 0; k < resRows.length; k++) {
         const t = Math.max(0, Math.min(1, progress * resRows.length - k));
-        const oy = topU + k * (cellH + gap) + cellH / 2;
+        const oy = topU + k * cellH + cellH / 2;
         const isFromA = k < rowsA.length;
 
-        let sx, sy, col;
+        let sx, sy;
         if (isFromA) {
           sx = colX_a + cellW;
-          sy = topA + k * (cellH + gap) + cellH / 2;
-          col = C_.orange;
+          sy = topA + k * cellH + cellH / 2;
         } else {
           const bi = k - rowsA.length;
           sx = colX_b + cellW;
-          sy = topB + bi * (cellH + gap) + cellH / 2;
-          col = C_.blue;
+          sy = topB + bi * cellH + cellH / 2;
         }
 
-        arrow(sx, sy, colX_out, oy, t, col, 2.2, true);
+        arrow(sx, sy, colX_out, oy, t, C_.blue, 1.8, true);
 
-        const lab = resIdx[k];
-        const val = resRows[k][0];
-        const shown = t >= 1;
-        const fillCol = shown ? heat(val, 0, 100, isDark) : (isDark ? [30, 41, 59] : [236, 234, 228]);
-        drawSeriesCell(colX_out, topU + k * (cellH + gap), cellW, cellH, lab, val, fillCol, shown ? col : null, shown ? val : '');
+        drawSeriesCell(colX_out, topU + k * cellH, cellW, cellH, resIdx[k], t >= 1 ? resRows[k][0] : '', k % 2 === 1);
       }
     };
 
@@ -605,10 +540,15 @@ export default function PandasVisualizer({
 
       if (isScrubbingRef.current) {
         anim = animProgressRef.current;
+      } else if (prefersReducedMotion) {
+        // Skip the sweep entirely — show the finished state, no auto-replay loop.
+        anim = 1;
+        animProgressRef.current = anim;
+        setStepIndex(100);
       } else {
-        anim = anim + 0.012 * speed;
+        anim = anim + 0.012 * speedRef.current;
         if (anim >= 1) {
-          if (isAutoReplay) {
+          if (isAutoReplayRef.current) {
             anim = 0;
           } else {
             anim = 1;
@@ -620,10 +560,55 @@ export default function PandasVisualizer({
 
       const t = viz.target;
 
-      if (t.mode === 'select' || t.mode === 'drop') drawSelect(t, anim);
-      else if (t.mode === 'filter') drawFilter(t, anim);
-      else if (t.mode === 'assign') drawAssign(t, anim);
-      else drawOp(t, anim);
+      const dfKeys = Object.keys(viz.dfs).filter((k) => k !== t.out);
+
+      if ((t.mode === 'align' || t.mode === 'concat' || dfKeys.length >= 2) && dfKeys.length >= 2) {
+        const nameA = dfKeys[0];
+        const nameB = dfKeys[1];
+        const dfA = viz.dfs[nameA];
+        const dfB = viz.dfs[nameB];
+        const resDf = t.result || viz.dfs[t.out];
+
+        if (t.mode === 'concat') {
+          drawConcat(nameA, dfA, nameB, dfB, resDf, anim);
+        } else {
+          drawAlign(nameA, dfA, nameB, dfB, resDf, anim);
+        }
+      } else {
+        const srcDf = viz.dfs[t.source] || Object.values(viz.dfs)[0];
+        const resDf = t.result || viz.dfs[t.out];
+
+        const oy = 80;
+        const ox = 54;
+
+        const activeRows = t.active_rows || null;
+        const activeCols = t.active_cols || null;
+        const sBox = drawGridTable(ox, oy, srcDf, t.source, C_.mid, activeRows, activeCols, 1.0);
+        const ox2 = CW - 54 - (resDf.columns.length + 1) * sBox.cellW;
+
+        const rBox = drawGridTable(ox2, oy, resDf, `${t.out} = ${t.expr}`, C_.dark, null, null, anim);
+
+        let c0 = 0;
+        let c1 = srcDf.columns.length;
+        if (activeCols && activeCols.length > 0) {
+          c0 = Math.min(...activeCols);
+          c1 = Math.max(...activeCols) + 1;
+        }
+
+        let r0 = 0;
+        let r1 = srcDf.data.length;
+        if (activeRows && activeRows.length > 0) {
+          r0 = Math.min(...activeRows);
+          r1 = Math.max(...activeRows) + 1;
+        }
+
+        const sx = ox + (c1 + 1) * sBox.cellW;
+        const topY = oy + (r0 + 1) * sBox.cellH;
+        const botY = oy + (r1 + 1) * sBox.cellH;
+
+        arrow(sx, topY, ox2, oy + sBox.cellH, anim, C_.blue, 1.8, true);
+        arrow(sx, botY, ox2, oy + rBox.height, anim, C_.blue, 1.8, true);
+      }
 
       // Bottom caption overlay
       ctx.save();
@@ -642,7 +627,7 @@ export default function PandasVisualizer({
 
       ctx.restore();
 
-      if (isPlaying && (anim < 1 || isAutoReplay) && !isScrubbingRef.current) {
+      if (isPlaying && !prefersReducedMotion && (anim < 1 || isAutoReplayRef.current) && !isScrubbingRef.current) {
         animationFrameId = requestAnimationFrame(renderFrame);
       }
     };
@@ -652,7 +637,7 @@ export default function PandasVisualizer({
     return () => {
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [viz, speed, replayKey, loading, theme, isPlaying]);
+  }, [viz, replayKey, loading, theme, isPlaying]);
 
   // ── Actions ────────────────────────────────────────────────────────────
   const handleReplay = () => {
@@ -720,15 +705,17 @@ export default function PandasVisualizer({
   };
 
   const handleMouseMove = (e) => {
-    if (!isLaserActive || !canvasRef.current) return;
+    if (!isLaserActive || !canvasRef.current || !laserRef.current) return;
     const rect = canvasRef.current.parentElement.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
     const y = ((e.clientY - rect.top) / rect.height) * 100;
-    setLaserPos({ x, y, visible: true });
+    laserRef.current.style.left = `${x}%`;
+    laserRef.current.style.top = `${y}%`;
+    laserRef.current.style.display = 'block';
   };
 
   const handleMouseLeave = () => {
-    setLaserPos((prev) => ({ ...prev, visible: false }));
+    if (laserRef.current) laserRef.current.style.display = 'none';
   };
 
   const toggleFullscreen = () => {
@@ -940,10 +927,11 @@ export default function PandasVisualizer({
           onMouseLeave={handleMouseLeave}
         >
           <canvas ref={canvasRef} />
-          {isLaserActive && laserPos.visible && (
+          {isLaserActive && (
             <div
+              ref={laserRef}
               className="virtual-laser-pointer"
-              style={{ left: `${laserPos.x}%`, top: `${laserPos.y}%` }}
+              style={{ left: '50%', top: '50%', display: 'none' }}
             />
           )}
 
@@ -1142,7 +1130,7 @@ export default function PandasVisualizer({
         <div className="actions-row">
           <button type="button" className="secondary" onClick={handleCopyImage} title="Copy Canvas Image to Clipboard">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
             </svg>
             Copy GIF
           </button>

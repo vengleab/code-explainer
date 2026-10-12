@@ -9,6 +9,7 @@ import ResultPanel from './components/ResultPanel.jsx'
 import DataFlow from './pages/DataFlow.jsx'
 import NumpyVisualizer from './pages/NumpyVisualizer.jsx'
 import PandasVisualizer from './pages/PandasVisualizer.jsx'
+import { useSlidingIndicator } from './hooks/useSlidingIndicator.js'
 
 export default function App() {
   const [route, setRoute] = useState(() => {
@@ -180,6 +181,9 @@ export default function App() {
 
   const handleResetSplit = () => setSplitRatio(33)
 
+  const { containerRef: routeTabsRef, indicatorStyle: routeIndicatorStyle } = useSlidingIndicator(route)
+  const { containerRef: layoutSwitchRef, indicatorStyle: layoutIndicatorStyle } = useSlidingIndicator(layout)
+
   return (
     <div className="app-container" data-theme={theme}>
       <header className="app-header">
@@ -203,11 +207,13 @@ export default function App() {
         </p>
       </header>
 
-      <div className="nav-route-group" role="tablist" aria-label="Application routes">
+      <div className="nav-route-group" role="tablist" aria-label="Application routes" ref={routeTabsRef}>
+        <div className="segment-indicator" style={routeIndicatorStyle} aria-hidden="true" />
         <button
           type="button"
           role="tab"
           aria-selected={route === 'explainer'}
+          data-key="explainer"
           className={`nav-route-btn ${route === 'explainer' ? 'active' : ''}`}
           onClick={() => navigateTo('explainer')}
         >
@@ -220,6 +226,7 @@ export default function App() {
           type="button"
           role="tab"
           aria-selected={route === 'dataflow'}
+          data-key="dataflow"
           className={`nav-route-btn ${route === 'dataflow' ? 'active' : ''}`}
           onClick={() => navigateTo('dataflow')}
         >
@@ -232,6 +239,7 @@ export default function App() {
           type="button"
           role="tab"
           aria-selected={route === 'numpy'}
+          data-key="numpy"
           className={`nav-route-btn ${route === 'numpy' ? 'active' : ''}`}
           onClick={() => navigateTo('numpy')}
         >
@@ -247,6 +255,7 @@ export default function App() {
           type="button"
           role="tab"
           aria-selected={route === 'pandas'}
+          data-key="pandas"
           className={`nav-route-btn ${route === 'pandas' ? 'active' : ''}`}
           onClick={() => navigateTo('pandas')}
         >
@@ -265,9 +274,11 @@ export default function App() {
         )}
 
         <div className="toolbar-controls">
-          <div className="layout-switch" role="group" aria-label="Layout toggle">
+          <div className="layout-switch" role="group" aria-label="Layout toggle" ref={layoutSwitchRef}>
+            <div className="segment-indicator segment-indicator--pill" style={layoutIndicatorStyle} aria-hidden="true" />
             <button
               type="button"
+              data-key="split"
               className={`layout-btn ${layout === 'split' ? 'active' : ''}`}
               onClick={() => setLayout('split')}
               title="2-Column Split (Resizable)"
@@ -280,6 +291,7 @@ export default function App() {
             </button>
             <button
               type="button"
+              data-key="stacked"
               className={`layout-btn ${layout === 'stacked' ? 'active' : ''}`}
               onClick={() => setLayout('stacked')}
               title="Stacked Layout"

@@ -12,6 +12,8 @@
  *   hint        — hint string to display below the controls row
  */
 
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator.js'
+
 const QUALITY_OPTIONS = [
   { value: 'low',    label: 'Low',    title: 'Small file, fast render' },
   { value: 'medium', label: 'Medium', title: 'Balanced quality (default)' },
@@ -19,6 +21,7 @@ const QUALITY_OPTIONS = [
 ]
 
 export default function Controls({ ms, onMsChange, quality = 'medium', onQuality, loading, onGenerate, hint }) {
+  const { containerRef: qualityRef, indicatorStyle: qualityIndicatorStyle } = useSlidingIndicator(quality)
   const handleStep = (delta) => {
     const nextVal = Math.min(2000, Math.max(200, ms + delta))
     onMsChange(nextVal)
@@ -79,11 +82,13 @@ export default function Controls({ ms, onMsChange, quality = 'medium', onQuality
           {/* Quality selector */}
           <div className="quality-control">
             <span>Quality:</span>
-            <div className="quality-seg" role="group" aria-label="GIF quality">
+            <div className="quality-seg" role="group" aria-label="GIF quality" ref={qualityRef}>
+              <div className="segment-indicator segment-indicator--flush" style={qualityIndicatorStyle} aria-hidden="true" />
               {QUALITY_OPTIONS.map(opt => (
                 <button
                   key={opt.value}
                   type="button"
+                  data-key={opt.value}
                   className={`quality-btn${quality === opt.value ? ' active' : ''}`}
                   title={opt.title}
                   onClick={() => onQuality?.(opt.value)}

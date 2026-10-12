@@ -16,7 +16,10 @@
 
   --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-theme: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+  --transition-theme: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+  /* Critically-damped settle (no overshoot) for the sliding segment indicators —
+     the closest a plain CSS transition gets to Apple's default UI spring. */
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ── Light Theme ──────────────────────────────────────────────────────────
@@ -72,6 +75,8 @@
   --err-text: #dc2626;
 
   --code-fg: #000000;
+  /* Bright top edge on translucent/glass surfaces — light catching the material */
+  --glass-edge: rgba(255, 255, 255, 0.7);
 }
 
 /* ── Dark Theme ───────────────────────────────────────────────────────────
@@ -125,14 +130,64 @@
   --err-text: #f87171;
 
   --code-fg: #f8f8f2;
+  /* Bright top edge on translucent/glass surfaces — light catching the material */
+  --glass-edge: rgba(255, 255, 255, 0.12);
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+
+  /* Keep color/opacity feedback (hover, status, theme swap) — only strip
+     the properties that carry movement, so buttons/toggles don't go mute. */
+  *, *::before, *::after {
+    transition-property: background, background-color, color, border-color, box-shadow, opacity !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  /* Flatten glass surfaces to solid — blur becomes noise, not clarity, once
+     the user has said they don't want to see through things. */
+  .nav-route-group,
+  .mode-toggle-group,
+  .theme-switch,
+  .layout-switch,
+  .controls-card,
+  .result-card,
+  .slide-controller,
+  .numpy-vis-sidebar,
+  .fullscreen-controls-bar {
+    backdrop-filter: none !important;
+    background: var(--card-bg-solid) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  /* Near-solid backgrounds with a defined border read clearer than
+     translucent tints when the user has asked for more contrast. */
+  .nav-route-group,
+  .mode-toggle-group,
+  .theme-switch,
+  .layout-switch {
+    background: var(--card-bg-solid);
+    border-color: var(--text-muted);
+  }
+
+  .segment-indicator {
+    border: 1px solid var(--text-main);
+  }
+
+  button.primary,
+  button.secondary,
+  a.secondary,
+  .nav-route-btn,
+  .mode-btn,
+  .theme-btn,
+  .layout-btn {
+    outline: 1px solid transparent; /* preserves layout if a browser also adds its own high-contrast outline */
   }
 }
 
@@ -199,6 +254,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 500;
+  letter-spacing: 0.02em; /* small text reads better with a touch of positive tracking */
   margin-bottom: 0;
 }
 
@@ -220,7 +276,8 @@ html, body {
   font-family: var(--font-sans);
   font-size: 38px;
   font-weight: 800;
-  letter-spacing: -0.04em;
+  line-height: 1.05; /* tight leading at display size */
+  letter-spacing: -0.045em; /* negative tracking grows more negative with size */
   margin: 0 0 10px;
   color: var(--text-main);
   background: linear-gradient(135deg, var(--text-main) 40%, var(--accent) 100%);
@@ -236,8 +293,45 @@ html, body {
   max-width: 580px;
 }
 
+/* ── Sliding segment indicator ────────────────────────────────────────────
+   Shared by every pill/segmented control (route tabs, mode toggle, theme
+   switch, layout switch, quality control): one measured highlight glides to
+   the active option instead of two flat states swapping. Position/size come
+   from useSlidingIndicator (JS inline style); only the paint is themed here.
+   `--ease-spring` gives a critically-damped settle — no overshoot. */
+.segment-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg-solid);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  transition: transform 380ms var(--ease-spring), width 380ms var(--ease-spring), height 380ms var(--ease-spring), opacity 150ms ease;
+}
+
+.segment-indicator--pill {
+  border-radius: var(--radius-full);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  border: 1px solid var(--surface-border);
+}
+
+.segment-indicator--flush {
+  border-radius: 0;
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.mode-toggle-group .segment-indicator {
+  background: var(--accent-gradient);
+  box-shadow: 0 4px 12px var(--accent-glow);
+}
+
 /* ── Top Navigation Routes ────────────────────────────────────────────────── */
 .nav-route-group {
+  position: relative;
   display: inline-flex;
   background: var(--surface-bg);
   border: 1px solid var(--surface-border);
@@ -246,9 +340,12 @@ html, body {
   gap: 4px;
   margin-bottom: 16px;
   backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
 }
 
 .nav-route-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -261,18 +358,25 @@ html, body {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: color var(--transition-fast), transform var(--transition-fast);
 }
 
-.nav-route-btn:hover {
+.nav-route-btn:hover:not(.active) {
   color: var(--text-main);
-  background: var(--surface-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-route-btn:hover:not(.active) {
+    background: var(--surface-hover);
+  }
+}
+
+.nav-route-btn:active {
+  transform: scale(0.97);
 }
 
 .nav-route-btn.active {
-  background: var(--card-bg-solid);
   color: var(--text-main);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 /* ── Navigation & Control Toolbar ────────────────────────────────────────── */
@@ -287,6 +391,7 @@ html, body {
 }
 
 .mode-toggle-group {
+  position: relative;
   display: inline-flex;
   background: var(--surface-bg);
   border: 1px solid var(--surface-border);
@@ -294,9 +399,12 @@ html, body {
   padding: 4px;
   gap: 4px;
   backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
 }
 
 .mode-btn {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -309,18 +417,25 @@ html, body {
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
 }
 
-.mode-btn:hover {
+.mode-toggle-group .mode-btn:hover:not(.active) {
   color: var(--text-main);
-  background: var(--surface-hover);
 }
 
-.mode-btn.active {
-  background: var(--accent-gradient);
+@media (hover: hover) and (pointer: fine) {
+  .mode-toggle-group .mode-btn:hover:not(.active) {
+    background: var(--surface-hover);
+  }
+}
+
+.mode-btn:active {
+  transform: scale(0.97);
+}
+
+.mode-toggle-group .mode-btn.active {
   color: #ffffff;
-  box-shadow: 0 4px 12px var(--accent-glow);
 }
 
 .mode-btn svg {
@@ -335,6 +450,7 @@ html, body {
    stays self-describing, but the rules are declared once to avoid drift. */
 .theme-switch,
 .layout-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   background: var(--surface-bg);
@@ -343,10 +459,13 @@ html, body {
   padding: 3px;
   gap: 2px;
   backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
 }
 
 .theme-btn,
 .layout-btn {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -360,7 +479,7 @@ html, body {
   font-weight: 600;
   font-size: 12px;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: color var(--transition-fast), transform var(--transition-fast);
 }
 
 .theme-btn:hover,
@@ -368,12 +487,14 @@ html, body {
   color: var(--text-main);
 }
 
+.theme-btn:active,
+.layout-btn:active {
+  transform: scale(0.97);
+}
+
 .theme-btn.active,
 .layout-btn.active {
-  background: var(--card-bg-solid);
   color: var(--text-main);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  border: 1px solid var(--surface-border);
 }
 
 .theme-btn svg,
@@ -423,13 +544,22 @@ html, body {
   position: relative;
   z-index: 5;
   padding: 0 2px;
-  transition: opacity 0.2s ease;
+  transition: opacity var(--transition-fast);
 }
 
 .split-resizer:hover .resizer-handle,
 .layout-split.is-dragging .resizer-handle {
   background: var(--brand-blue);
   box-shadow: 0 0 10px var(--accent-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .split-resizer:hover .resizer-handle {
+    transform: scaleX(1.5);
+  }
+}
+
+.layout-split.is-dragging .resizer-handle {
   transform: scaleX(1.5);
 }
 
@@ -438,7 +568,7 @@ html, body {
   height: 48px;
   border-radius: var(--radius-full);
   background: var(--surface-border);
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 
 .layout-left,
@@ -490,13 +620,17 @@ html, body {
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .preset-chip:hover {
   background: var(--surface-hover);
   color: var(--text-main);
   border-color: var(--card-border-hover);
+}
+
+.preset-chip:active {
+  transform: scale(0.97);
 }
 
 .preset-chip.active {
@@ -564,12 +698,21 @@ html, body {
   font-size: 18px;
   cursor: pointer;
   backdrop-filter: blur(8px);
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: transform var(--transition-fast), background var(--transition-fast);
 }
 
 .fullscreen-exit-btn:hover {
   background: rgba(239, 68, 68, 0.85);
-  transform: scale(1.1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-exit-btn:hover {
+    transform: scale(1.1);
+  }
+}
+
+.fullscreen-exit-btn:active {
+  transform: scale(0.95);
 }
 
 /* Dedicated Non-Overlapping Fullscreen Control Bar */
@@ -739,7 +882,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  transition: var(--transition-theme);
+  transition: var(--transition-theme), box-shadow 0.3s ease;
 }
 
 .controls-row {
@@ -772,17 +915,22 @@ button.primary {
   font-weight: 700;
   font-size: 14px;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
   box-shadow: 0 4px 14px var(--accent-glow);
 }
 
 button.primary:hover:not(:disabled) {
-  transform: translateY(-1px);
   box-shadow: 0 6px 20px var(--accent-glow);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  button.primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+
 button.primary:active:not(:disabled) {
-  transform: translateY(0);
+  transform: scale(0.97);
 }
 
 button.primary:disabled {
@@ -821,7 +969,7 @@ button.primary:disabled {
   font-family: var(--font-mono);
   font-size: 13px;
   text-align: center;
-  transition: var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .ms-input:focus {
@@ -843,12 +991,16 @@ button.primary:disabled {
   cursor: pointer;
   font-weight: bold;
   font-size: 12px;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
 }
 
 .ms-btn:hover {
   background: var(--surface-hover);
   color: var(--text-main);
+}
+
+.ms-btn:active {
+  transform: scale(0.93);
 }
 
 /* Quality segmented control */
@@ -866,6 +1018,7 @@ button.primary:disabled {
 }
 
 .quality-seg {
+  position: relative;
   display: flex;
   background: var(--input-bg);
   border: 1px solid var(--surface-border);
@@ -874,6 +1027,8 @@ button.primary:disabled {
 }
 
 .quality-btn {
+  position: relative;
+  z-index: 1;
   background: transparent;
   color: var(--text-muted);
   border: none;
@@ -881,7 +1036,7 @@ button.primary:disabled {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -889,13 +1044,16 @@ button.primary:disabled {
   border-left: 1px solid var(--surface-border);
 }
 
-.quality-btn:hover {
+.quality-btn:hover:not(.active) {
   background: var(--surface-hover);
   color: var(--text-main);
 }
 
+.quality-btn:active {
+  transform: scale(0.95);
+}
+
 .quality-btn.active {
-  background: var(--accent);
   color: #fff;
 }
 
@@ -931,7 +1089,7 @@ button.primary:disabled {
   font-weight: 600;
   padding: 6px 14px;
   border-radius: var(--radius-full);
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .status-badge.ok {
@@ -978,7 +1136,7 @@ button.primary:disabled {
   flex-direction: column;
   align-items: center;
   gap: 20px;
-  transition: var(--transition-theme);
+  transition: var(--transition-theme), box-shadow 0.3s ease;
 }
 
 .result-image-wrapper {
@@ -1019,14 +1177,25 @@ a.secondary {
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
 }
 
 button.secondary:hover,
 a.secondary:hover {
   background: var(--surface-hover);
   border-color: var(--card-border-hover);
-  transform: translateY(-1px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.secondary:hover,
+  a.secondary:hover {
+    transform: translateY(-1px);
+  }
+}
+
+button.secondary:active,
+a.secondary:active {
+  transform: scale(0.97);
 }
 
 button.secondary svg,
@@ -1067,7 +1236,7 @@ a.secondary svg {
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 
@@ -1079,7 +1248,16 @@ a.secondary svg {
 .player-btn:hover:not(:disabled) {
   background: var(--surface-hover);
   border-color: var(--card-border-hover);
-  transform: translateY(-1px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .player-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+
+.player-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .player-btn:disabled {
@@ -1095,11 +1273,21 @@ a.secondary svg {
   border: none;
   border-radius: var(--radius-full);
   box-shadow: 0 4px 12px var(--accent-glow);
+  transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 
 .player-btn.play-pause-btn:hover:not(:disabled) {
-  transform: scale(1.05);
   box-shadow: 0 6px 16px var(--accent-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .player-btn.play-pause-btn:hover:not(:disabled) {
+    transform: scale(1.05);
+  }
+}
+
+.player-btn.play-pause-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .player-scrubber {
@@ -1129,7 +1317,7 @@ a.secondary svg {
   background: var(--surface-border);
   outline: none;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast);
 }
 
 .player-slider::-webkit-slider-thumb {
@@ -1141,11 +1329,13 @@ a.secondary svg {
   background: var(--accent);
   box-shadow: 0 2px 8px var(--accent-glow);
   cursor: pointer;
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: transform var(--transition-fast), background var(--transition-fast);
 }
 
-.player-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.25);
+@media (hover: hover) and (pointer: fine) {
+  .player-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.25);
+  }
 }
 
 .player-slider::-moz-range-thumb {
@@ -1156,11 +1346,13 @@ a.secondary svg {
   border: none;
   box-shadow: 0 2px 8px var(--accent-glow);
   cursor: pointer;
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: transform var(--transition-fast), background var(--transition-fast);
 }
 
-.player-slider::-moz-range-thumb:hover {
-  transform: scale(1.25);
+@media (hover: hover) and (pointer: fine) {
+  .player-slider::-moz-range-thumb:hover {
+    transform: scale(1.25);
+  }
 }
 
 /* Responsive adjustments */
@@ -1214,7 +1406,7 @@ a.secondary svg {
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 50;
-  animation: laser-pulse 1.5s infinite ease-in-out;
+  animation: laser-pulse 1.5s infinite linear;
 }
 
 @keyframes laser-pulse {
@@ -1307,7 +1499,7 @@ button.secondary.active-laser {
   white-space: pre;
   overflow-wrap: normal;
   overflow-x: auto;
-  transition: var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .code-input:focus {
@@ -1376,12 +1568,14 @@ button.secondary.active-laser {
   background: var(--accent);
   border-radius: 50%;
   cursor: pointer;
-  transition: all .2s;
+  transition: transform var(--transition-fast);
   box-shadow: 0 2px 8px var(--accent-glow);
 }
 
-.slider-container input[type=range]::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+@media (hover: hover) and (pointer: fine) {
+  .slider-container input[type=range]::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+  }
 }
 
 .slider-container input[type=range]::-moz-range-thumb {
@@ -1391,6 +1585,7 @@ button.secondary.active-laser {
   border-radius: 50%;
   border: none;
   cursor: pointer;
+  transition: transform var(--transition-fast);
 }
 
 .value-display {
@@ -1415,7 +1610,7 @@ button.secondary.active-laser {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
   color: var(--text-main);
   text-align: center;
   justify-content: center;
@@ -1475,13 +1670,22 @@ button.secondary.active-laser {
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
   width: 100%;
 }
 
 .numpy-action-btn:hover {
   box-shadow: 0 4px 14px var(--accent-glow);
-  transform: translateY(-1px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .numpy-action-btn:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.numpy-action-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .numpy-action-btn.secondary {
