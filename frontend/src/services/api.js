@@ -57,11 +57,18 @@ export async function fetchPandasModel(code) {
     return { viz: null, error: 'could not reach the server — is the backend running?' };
   }
 
+  const raw = await response.text();
   let payload;
   try {
-    payload = await response.json();
+    payload = JSON.parse(raw);
   } catch {
-    return { viz: null, error: `server returned ${response.status} with an unreadable body` };
+    const detail = raw.trim().slice(0, 160);
+    return {
+      viz: null,
+      error: detail
+        ? `server returned ${response.status}: ${detail}`
+        : `server returned ${response.status} with an empty body — is the backend running on port 3000?`,
+    };
   }
   if (!response.ok) return { viz: null, error: payload.error || `server returned ${response.status}` };
   if (!payload.target || !payload.dfs) return { viz: null, error: 'server returned an unexpected payload' };

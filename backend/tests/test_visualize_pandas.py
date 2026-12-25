@@ -23,6 +23,62 @@ class PandasTargetDetectionTests(unittest.TestCase):
         self.assertEqual(model["target"]["out"], "summary")
         self.assertIn("summary", model["dfs"])
         self.assertEqual(model["dfs"]["summary"]["columns"], ["salary"])
+        gb = model["target"]["groupby"]
+        self.assertEqual(gb["keys"], ["dept"])
+        self.assertEqual(gb["agg"], "mean")
+        self.assertEqual(gb["columns"], ["dept", "salary"])
+        self.assertEqual(len(gb["groups"]), 2)
+        self.assertEqual(gb["groups"][0]["key"], "eng")
+        self.assertEqual(gb["groups"][0]["row_indices"], [0, 1])
+        self.assertEqual(gb["groups"][0]["split"]["data"], [["eng", 90], ["eng", 60]])
+        self.assertEqual(gb["groups"][0]["apply"]["data"], [["eng", 75]])
+        self.assertEqual(gb["groups"][1]["key"], "sales")
+        self.assertEqual(gb["groups"][1]["apply"]["data"], [["sales", 50]])
+
+    def test_groupby_split_apply_combine_interleaved(self):
+        code = (
+            HEADER
+            + "df = pd.DataFrame({'key': ['A', 'B', 'C', 'A', 'B', 'C'], 'data': [1, 2, 3, 4, 5, 6]})\n"
+            + "out = df.groupby('key').sum()"
+        )
+        model = analyze(code)
+        gb = model["target"]["groupby"]
+        self.assertEqual(gb["agg"], "sum")
+        self.assertEqual(gb["columns"], ["key", "data"])
+        self.assertEqual([g["key"] for g in gb["groups"]], ["A", "B", "C"])
+        self.assertEqual(gb["groups"][0]["split"]["data"], [["A", 1], ["A", 4]])
+        self.assertEqual(gb["groups"][0]["apply"]["data"], [["A", 5]])
+        self.assertEqual(gb["groups"][1]["split"]["data"], [["B", 2], ["B", 5]])
+        self.assertEqual(gb["groups"][1]["apply"]["data"], [["B", 7]])
+        self.assertEqual(gb["groups"][2]["split"]["data"], [["C", 3], ["C", 6]])
+        self.assertEqual(gb["groups"][2]["apply"]["data"], [["C", 9]])
+
+    def test_groupby_series_selection(self):
+        code = (
+            HEADER
+            + "sales = pd.DataFrame({'key': ['A', 'B', 'A'], 'data': [10, 20, 30], 'other': [1, 2, 3]})\n"
+            + "out = sales.groupby('key')['data'].sum()"
+        )
+        model = analyze(code)
+        self.assertEqual(model["target"]["mode"], "groupby")
+        self.assertEqual(model["target"]["source"], "sales")
+        gb = model["target"]["groupby"]
+        self.assertEqual(gb["columns"], ["key", "data"])
+        self.assertEqual(gb["groups"][0]["apply"]["data"], [["A", 40]])
+        self.assertEqual(gb["groups"][1]["apply"]["data"], [["B", 20]])
+
+    def test_groupby_as_index_false(self):
+        code = (
+            HEADER
+            + "df = pd.DataFrame({'key': ['A', 'B', 'A'], 'data': [1, 2, 4]})\n"
+            + "out = df.groupby('key', as_index=False).sum()"
+        )
+        model = analyze(code)
+        gb = model["target"]["groupby"]
+        self.assertEqual(gb["keys"], ["key"])
+        self.assertEqual(gb["columns"], ["key", "data"])
+        self.assertEqual(gb["groups"][0]["apply"]["data"], [["A", 5]])
+        self.assertEqual(gb["groups"][1]["apply"]["data"], [["B", 2]])
 
     def test_filter_mask(self):
         model = analyze(INIT_DF + "top = df[df['salary'] > 55]")

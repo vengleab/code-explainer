@@ -16,13 +16,13 @@ help:
 dev:
 	@echo "Starting backend (port 3000) and frontend (port 5173)…"
 	@trap 'kill 0' INT; \
-	  ( source .venv/bin/activate && python3 dev_server.py ) & \
+	  ( .venv/bin/python dev_server.py ) & \
 	  ( cd frontend && npm run dev ) & \
 	  wait
 
 # ── Individual targets ─────────────────────────────────────────────────
 backend:
-	source .venv/bin/activate && python3 dev_server.py
+	.venv/bin/python dev_server.py
 
 frontend:
 	cd frontend && npm run dev

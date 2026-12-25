@@ -46,9 +46,8 @@ def app(environ, start_response):
 
     try:
         model = analyze(payload.get("code", ""))
+        return json_response(start_response, 200, model)
     except (ModelError, UnsafeCodeError, ExecutionTimeout) as e:
         return json_response(start_response, 400, {"error": str(e)})
     except Exception as e:
         return json_response(start_response, 500, {"error": f"{type(e).__name__}: {e}"})
-
-    return json_response(start_response, 200, model)

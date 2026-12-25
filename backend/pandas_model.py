@@ -6,6 +6,7 @@ so the browser can animate DataFrames on an HTML5 canvas.
 """
 import ast
 import io
+import math
 import sys
 import time
 import warnings
@@ -23,6 +24,7 @@ ALLOWED_IMPORTS = {
 
 MAX_ROWS = 12
 MAX_COLS = 10
+MAX_GROUPS = 6
 ROUND_DP = 4
 
 CMP_SYMBOLS = {
@@ -75,6 +77,22 @@ def _is_df_or_series(val):
     return "pandas" in mod and name in ("DataFrame", "Series")
 
 
+def _fmt_cell(val, pd, np):
+    if pd.isna(val):
+        return "NaN"
+    if isinstance(val, (bool, np.bool_)):
+        return bool(val)
+    if isinstance(val, (int, np.integer)):
+        return int(val)
+    if isinstance(val, (float, np.floating)):
+        fval = float(val)
+        if not math.isfinite(fval):
+            return "NaN" if math.isnan(fval) else ("inf" if fval > 0 else "-inf")
+        rounded = round(fval, ROUND_DP)
+        return int(rounded) if rounded == int(rounded) else rounded
+    return str(val)
+
+
 def _to_df_dict(obj, name):
     if not _is_df_or_series(obj):
         raise ModelError(f'"{name}" is not a Pandas DataFrame or Series')
@@ -98,18 +116,7 @@ def _to_df_dict(obj, name):
         dtypes[str(col)] = str(df[col].dtype)
 
     for i in range(len(df)):
-        row = []
-        for col in df.columns:
-            val = df.iloc[i][col]
-            if pd.isna(val):
-                row.append("NaN")
-            elif isinstance(val, (int, np.integer)):
-                row.append(int(val))
-            elif isinstance(val, (float, np.floating)):
-                rounded = round(float(val), ROUND_DP)
-                row.append(int(rounded) if rounded == int(rounded) else rounded)
-            else:
-                row.append(str(val))
+        row = [_fmt_cell(df.iloc[i][col], pd, np) for col in df.columns]
         data.append(row)
 
     return {
@@ -118,6 +125,191 @@ def _to_df_dict(obj, name):
         "data": data,
         "dtypes": dtypes,
         "shape": [len(df), len(df.columns)],
+    }
+
+
+def _find_root_name(node):
+    cur = node
+    while True:
+        if isinstance(cur, ast.Name):
+            return cur.id
+        if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):
+            cur = cur.func.value
+        elif isinstance(cur, ast.Subscript):
+            cur = cur.value
+        elif isinstance(cur, ast.Attribute):
+            cur = cur.value
+        else:
+            return None
+
+
+def _extract_groupby_call(node):
+    """Walk a chained expression looking for a .groupby(...) call.
+
+    Returns (groupby_call_node, agg_label, selected_cols) or None.
+    """
+    agg_label = None
+    selected_cols = None
+    cur = node
+
+    while True:
+        if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):
+            attr = cur.func.attr
+            if attr == "groupby":
+                return cur, agg_label, selected_cols
+            if agg_label is None:
+                if attr == "agg" and cur.args and isinstance(cur.args[0], ast.Constant) and isinstance(cur.args[0].value, str):
+                    agg_label = cur.args[0].value
+                else:
+                    agg_label = attr
+            cur = cur.func.value
+        elif isinstance(cur, ast.Subscript):
+            if selected_cols is None:
+                sl = cur.slice
+                if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                    selected_cols = [sl.value]
+                elif isinstance(sl, ast.List):
+                    vals = [e.value for e in sl.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                    if vals:
+                        selected_cols = vals
+            cur = cur.value
+        elif isinstance(cur, ast.Attribute):
+            cur = cur.value
+        else:
+            return None
+
+
+def _parse_groupby_keys(gb_call):
+    """Return list of column name strings passed as the groupby key(s), or None."""
+    key_node = None
+    if gb_call.args:
+        key_node = gb_call.args[0]
+    else:
+        for kw in gb_call.keywords:
+            if kw.arg == "by":
+                key_node = kw.value
+                break
+    if key_node is None:
+        return None
+    if isinstance(key_node, ast.Constant) and isinstance(key_node.value, str):
+        return [key_node.value]
+    if isinstance(key_node, (ast.List, ast.Tuple)):
+        keys = [e.value for e in key_node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+        return keys if len(keys) == len(key_node.elts) and keys else None
+    return None
+
+
+def _build_groupby_payload(target_node, namespace, res):
+    """Build Split-Apply-Combine metadata using real Pandas source & result objects."""
+    found = _extract_groupby_call(target_node)
+    if found is None:
+        return None
+    gb_call, agg_label, selected_cols = found
+
+    keys = _parse_groupby_keys(gb_call)
+    if not keys:
+        return None
+
+    source_name = _find_root_name(gb_call)
+    if not source_name or source_name not in namespace:
+        return None
+
+    import pandas as pd
+    import numpy as np
+
+    src_obj = namespace[source_name]
+    if not isinstance(src_obj, pd.DataFrame):
+        return None
+    if any(k not in src_obj.columns for k in keys):
+        return None
+
+    if not _is_df_or_series(res):
+        return None
+
+    res_df = res.to_frame() if isinstance(res, pd.Series) else res.copy()
+    if len(res_df.columns) == 0:
+        return None
+
+    # Determine whether keys live in the columns (as_index=False) or in the index
+    keys_in_cols = all(k in res_df.columns for k in keys)
+    if keys_in_cols:
+        value_cols = [c for c in res_df.columns if c not in keys]
+    else:
+        value_cols = list(res_df.columns)
+
+    # Filter value columns to those present in source (e.g., skip renamed synthetic cols gracefully)
+    value_cols = [c for c in value_cols if c in src_obj.columns]
+    if selected_cols is not None:
+        filtered = [c for c in value_cols if c in selected_cols]
+        if filtered:
+            value_cols = filtered
+    if not value_cols:
+        return None
+
+    # Cap displayed columns to keep the 4-stage diagram readable
+    max_val_cols = max(1, MAX_COLS - len(keys))
+    value_cols = value_cols[:max_val_cols]
+    display_cols = [str(c) for c in (keys + value_cols)]
+
+    # Map group key tuple -> original positional row indices in src_obj
+    group_pos_map = {}
+    for pos in range(len(src_obj)):
+        kval = tuple(src_obj.iloc[pos][k] for k in keys)
+        group_pos_map.setdefault(kval, []).append(pos)
+
+    total_groups = len(res_df)
+    groups = []
+    for i in range(min(total_groups, MAX_GROUPS)):
+        if keys_in_cols:
+            kval = tuple(res_df.iloc[i][k] for k in keys)
+        else:
+            raw_idx = res_df.index[i]
+            kval = raw_idx if (len(keys) > 1 and isinstance(raw_idx, tuple)) else (raw_idx,)
+
+        row_positions = group_pos_map.get(kval, [])
+        key_strs = [_fmt_cell(v, pd, np) for v in kval]
+        key_display = ", ".join(str(v) for v in key_strs)
+
+        split_rows = []
+        for pos in row_positions[:MAX_ROWS]:
+            split_rows.append(
+                [_fmt_cell(src_obj.iloc[pos][c], pd, np) for c in keys]
+                + [_fmt_cell(src_obj.iloc[pos][c], pd, np) for c in value_cols]
+            )
+
+        apply_row = (
+            key_strs
+            + [_fmt_cell(res_df.iloc[i][c], pd, np) for c in value_cols]
+        )
+
+        groups.append({
+            "key": key_display,
+            "key_values": key_strs,
+            "row_indices": row_positions,
+            "split": {
+                "columns": display_cols,
+                "data": split_rows,
+            },
+            "apply": {
+                "columns": display_cols,
+                "data": [apply_row],
+            },
+        })
+
+    if not groups:
+        return None
+
+    return {
+        "keys": [str(k) for k in keys],
+        "agg": agg_label or "agg",
+        "value_cols": [str(c) for c in value_cols],
+        "columns": display_cols,
+        "input_rows": [
+            [_fmt_cell(src_obj.iloc[pos][c], pd, np) for c in keys + value_cols]
+            for pos in range(min(len(src_obj), MAX_ROWS))
+        ],
+        "total_groups": total_groups,
+        "groups": groups,
     }
 
 
@@ -179,8 +371,14 @@ def analyze(source):
     # Extract target metadata
     mode = "transform"
     source_name = "df"
+    gb_found = _extract_groupby_call(target_node)
 
-    if isinstance(target_node, ast.BinOp):
+    if gb_found is not None:
+        mode = "groupby"
+        root = _find_root_name(gb_found[0])
+        if root:
+            source_name = root
+    elif isinstance(target_node, ast.BinOp):
         mode = "align"
     elif isinstance(target_node, ast.Call):
         func = target_node.func
@@ -196,10 +394,9 @@ def analyze(source):
                 mode = "slice"
             elif attr_name in ("concat", "merge", "join"):
                 mode = "concat" if attr_name == "concat" else "align"
-            if isinstance(func.value, ast.Name):
-                source_name = func.value.id
-            elif isinstance(func.value, ast.Call) and isinstance(func.value.func, ast.Attribute) and isinstance(func.value.func.value, ast.Name):
-                source_name = func.value.func.value.id
+            root = _find_root_name(target_node)
+            if root:
+                source_name = root
         elif isinstance(func, ast.Name):
             if func.id in ("concat", "pd.concat"):
                 mode = "concat"
@@ -216,6 +413,7 @@ def analyze(source):
             mode = "filter" # Row filter e.g. df[df['price'] >= 450]
 
     result_dict = _to_df_dict(res, out_name)
+    groupby_info = _build_groupby_payload(target_node, namespace, res) if mode == "groupby" else None
 
     dfs = {}
     for name, val in list(namespace.items()):
@@ -260,5 +458,7 @@ def analyze(source):
         "active_rows": active_rows,
         "active_cols": active_cols,
     }
+    if groupby_info is not None:
+        target["groupby"] = groupby_info
 
     return {"dfs": dfs, "target": target}

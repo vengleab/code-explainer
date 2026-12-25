@@ -21,6 +21,14 @@ function captionFor(viz) {
   if (t.mode === 'concat') {
     return `${t.out} = ${t.expr}  →  pd.concat: stacks rows in order and preserves index labels`;
   }
+  if (t.mode === 'groupby' && t.groupby) {
+    const keys = t.groupby.keys.join(', ');
+    const agg = t.groupby.agg ? ` → ${t.groupby.agg}()` : '';
+    const extra = t.groupby.total_groups > t.groupby.groups.length
+      ? ` (showing ${t.groupby.groups.length}/${t.groupby.total_groups} groups)`
+      : ` (${t.groupby.groups.length} groups)`;
+    return `${t.out} = ${t.expr}  →  Group by '${keys}'${agg} → Combine${extra}`;
+  }
   const srcDf = viz.dfs[t.source] || Object.values(viz.dfs)[0];
   const resDf = t.result || viz.dfs[t.out];
   return `${t.out} = ${t.expr}  →  [${srcDf.shape[0]}×${srcDf.shape[1]}] to [${resDf.shape[0]}×${resDf.shape[1]}] DataFrame`;
@@ -526,6 +534,281 @@ export default function PandasVisualizer({
       }
     };
 
+    // ── GroupBy (Group & Apply → Combine) Renderer ──────────────────────
+    const drawGroupBy = (gb, progress) => {
+      const cols = gb.columns;
+      const groups = gb.groups;
+      const inputRows = gb.input_rows;
+      const aggLabel = gb.agg || 'agg';
+      const G = groups.length;
+      if (G === 0 || cols.length === 0) return;
+
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+      const gbFmt = (v) => {
+        if (isMissing(v)) return 'NaN';
+        if (typeof v === 'number') {
+          return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+        }
+        return String(v);
+      };
+
+      const arrowCol = isDark ? '#f5f1ea' : '#1c1917';
+      const titleCol = C_.dark;
+
+      const topMargin = 44;
+      const bottomMargin = 58;
+      const availH = CH - topMargin - bottomMargin;
+      const centerY = topMargin + availH / 2;
+      const marginX = 48;
+      const availW = CW - marginX * 2;
+      const titleOffset = 10;
+      const titleSpace = 26;
+
+      // Input and the group tables keep the source row labels as their index;
+      // Combine is indexed by the group key, the way pandas prints it.
+      const nKeys = gb.keys.length;
+      const srcIndex = viz.dfs[viz.target.source]?.index || [];
+      const rowLabel = (pos) => String(srcIndex[pos] ?? pos);
+      const inputData = inputRows.map((r, pos) => [rowLabel(pos), ...r]);
+      const splitData = groups.map((g) => g.split.data.map((r, i) => [rowLabel(g.row_indices[i]), ...r]));
+      const combineRows = groups.map((g) => g.apply.data[0]);
+
+      const sourceSpec = { head: ['', ...cols], nIndex: 1, selected: (j) => j > nKeys };
+      const resultSpec = { head: cols, nIndex: nKeys, selected: null };
+
+      // Measure column widths so text never overflows
+      let fontSize = cols.length >= 4 ? 12 : 13;
+      const measureWidths = ({ head, nIndex }, rows) => {
+        const minColW = cols.length <= 2 ? 58 : cols.length === 3 ? 50 : 42;
+        ctx.save();
+        const widths = head.map((c, j) => {
+          ctx.font = `700 ${fontSize}px ${TABLE_SANS}`;
+          let w = ctx.measureText(String(c)).width;
+          ctx.font = `${j < nIndex ? 700 : 400} ${fontSize}px ${TABLE_SANS}`;
+          for (const r of rows) w = Math.max(w, ctx.measureText(gbFmt(r[j])).width);
+          return Math.max(c === '' ? 28 : minColW, Math.ceil(w + PAD * 2));
+        });
+        ctx.restore();
+        return widths;
+      };
+      const sum = (widths) => widths.reduce((a, b) => a + b, 0);
+
+      sourceSpec.widths = measureWidths(sourceSpec, [...inputData, ...splitData.flat()]);
+      resultSpec.widths = measureWidths(resultSpec, combineRows);
+
+      const minGapW = 42;
+      const maxTableW = Math.min(220, Math.floor((availW - 2 * minGapW) / 3));
+      let pad = PAD;
+      if (sum(sourceSpec.widths) > maxTableW) {
+        const scale = maxTableW / sum(sourceSpec.widths);
+        fontSize = Math.max(10.5, fontSize * Math.max(0.82, scale));
+        pad = Math.max(4, PAD * scale);
+        sourceSpec.widths = sourceSpec.widths.map((w) => w * scale);
+        resultSpec.widths = resultSpec.widths.map((w) => w * scale);
+      }
+      const sourceW = sum(sourceSpec.widths);
+      const resultW = sum(resultSpec.widths);
+
+      const gapW = Math.min(140, Math.max(minGapW, (availW - 2 * sourceW - resultW) / 2));
+      const totalW = 2 * sourceW + resultW + 2 * gapW;
+      const xInput = (CW - totalW) / 2;
+      const xSplit = xInput + sourceW + gapW;
+      const xCombine = xSplit + sourceW + gapW;
+
+      // Compute row height & inter-group gap so every column fits vertically
+      const totalSplitRows = groups.reduce((acc, g) => acc + g.split.data.length + 1, 0);
+      const inputTotalRows = inputRows.length + 1;
+      let groupGap = G <= 2 ? 36 : G === 3 ? 28 : G === 4 ? 20 : 14;
+      const maxStackH = availH - titleSpace;
+
+      const rowHFromSplit = (maxStackH - (G - 1) * groupGap) / totalSplitRows;
+      const rowHFromInput = maxStackH / inputTotalRows;
+      let rowH = Math.min(38, rowHFromSplit, rowHFromInput);
+      if (rowH < 24 && G > 1) {
+        groupGap = Math.max(8, groupGap * 0.55);
+        rowH = Math.max(
+          18,
+          Math.min(
+            38,
+            (maxStackH - (G - 1) * groupGap) / totalSplitRows,
+            rowHFromInput
+          )
+        );
+      }
+      fontSize = Math.min(fontSize, Math.max(10, rowH * 0.42));
+
+      // Vertical layout of Input, the group stack, and Combine
+      const inputH = inputTotalRows * rowH;
+      const inputY = centerY - inputH / 2 + titleSpace / 4;
+
+      const splitHeights = groups.map((g) => (g.split.data.length + 1) * rowH);
+      const splitStackH = splitHeights.reduce((a, b) => a + b, 0) + (G - 1) * groupGap;
+      let curSplitY = centerY - splitStackH / 2 + titleSpace / 4;
+      const splitBoxes = groups.map((g, i) => {
+        const y = curSplitY;
+        const h = splitHeights[i];
+        curSplitY += h + groupGap;
+        return { y, h, cy: y + h / 2 };
+      });
+
+      const combineH = (G + 1) * rowH;
+      const combineY = centerY - combineH / 2 + titleSpace / 4;
+
+      // Same notebook look as drawGridTable: no cell borders, bold index and
+      // column labels, right-aligned values, header rule, zebra rows, and the
+      // selection wash over the columns being aggregated.
+      const drawNotebookTable = (ox, oy, rows, { head, widths, nIndex, selected }, alpha = 1, scale = 1) => {
+        if (alpha <= 0.01) return;
+        const tw = sum(widths);
+        const th = (rows.length + 1) * rowH;
+        const cx = ox + tw / 2;
+        const cy = oy + th / 2;
+        const xs = widths.map((_, j) => ox + sum(widths.slice(0, j)));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (scale !== 1) {
+          ctx.translate(cx, cy);
+          ctx.scale(scale, scale);
+          ctx.translate(-cx, -cy);
+        }
+
+        ctx.fillStyle = stripeFill;
+        for (let i = 1; i < rows.length; i += 2) {
+          ctx.fillRect(ox, oy + (i + 1) * rowH, tw, rowH);
+        }
+
+        if (selected) {
+          ctx.fillStyle = selectFill;
+          widths.forEach((w, j) => {
+            if (selected(j)) ctx.fillRect(xs[j], oy, w, th);
+            else if (j < nIndex) ctx.fillRect(xs[j], oy + rowH, w, th - rowH);
+          });
+        }
+
+        ctx.strokeStyle = ruleCol;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy + rowH);
+        ctx.lineTo(ox + tw, oy + rowH);
+        ctx.stroke();
+
+        [head, ...rows].forEach((cells, i) => {
+          const y = oy + i * rowH + rowH / 2;
+          widths.forEach((w, j) => {
+            const isIndex = j < nIndex;
+            tableText(i === 0 ? String(cells[j]) : gbFmt(cells[j]), isIndex ? xs[j] + pad : xs[j] + w - pad, y, {
+              bold: i === 0 || isIndex,
+              align: isIndex ? 'left' : 'right',
+              size: fontSize,
+            });
+          });
+        });
+
+        ctx.restore();
+      };
+
+      const drawStageTitle = (cx, y, text, alpha = 1) => {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = titleCol;
+        ctx.font = `700 15px ${TABLE_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(text, cx, y);
+        ctx.restore();
+      };
+
+      const drawCrispArrow = (x1, y1, x2, y2, prog) => {
+        if (prog <= 0.01) return;
+        const px = x1 + (x2 - x1) * prog;
+        const py = y1 + (y2 - y1) * prog;
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = 9;
+        const headHalf = 3.8;
+
+        ctx.save();
+        ctx.strokeStyle = arrowCol;
+        ctx.fillStyle = arrowCol;
+        ctx.lineWidth = 1.35;
+        ctx.lineCap = 'round';
+
+        // Stop shaft slightly inside the arrowhead base
+        const shaftEndX = prog > 0.12 ? px - (headLen - 2) * Math.cos(angle) : px;
+        const shaftEndY = prog > 0.12 ? py - (headLen - 2) * Math.sin(angle) : py;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(shaftEndX, shaftEndY);
+        ctx.stroke();
+
+        if (prog > 0.12) {
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(
+            px - headLen * Math.cos(angle) + headHalf * Math.sin(angle),
+            py - headLen * Math.sin(angle) - headHalf * Math.cos(angle)
+          );
+          ctx.lineTo(
+            px - headLen * Math.cos(angle) - headHalf * Math.sin(angle),
+            py - headLen * Math.sin(angle) + headHalf * Math.cos(angle)
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      };
+
+      // Animation schedule aligned with scrubber checkpoints (0, 25, 50, 75, 100),
+      // so every step button reveals something new:
+      // Step 1 (0–25%): Input + fan-out arrows -> group tables appear
+      // Step 2 (25–50%): group -> Combine arrows
+      // Step 3 (50–75%): Combine table appears
+      // Step 4 (75–100%): Hold complete diagram
+      const pSplitArrow = easeOut(clamp01((progress - 0.03) / 0.13));
+      const pSplitTable = easeOut(clamp01((progress - 0.14) / 0.10));
+      const pCombineArrow = easeOut(clamp01((progress - 0.30) / 0.18));
+      const pCombineTable = easeOut(clamp01((progress - 0.55) / 0.15));
+
+      const arrowPad = Math.max(10, Math.min(18, gapW * 0.18));
+
+      // 1. Input table (always visible)
+      drawStageTitle(xInput + sourceW / 2, inputY - titleOffset, 'Input', 1);
+      drawNotebookTable(xInput, inputY, inputData, sourceSpec);
+
+      // Anchor points spread gently along Input right edge and Combine left edge
+      const fanSpread = (boxY, boxH, idx, count) => {
+        if (count === 1) return boxY + boxH / 2;
+        const frac = (idx + 0.5) / count;
+        return boxY + boxH * (0.16 + 0.68 * frac);
+      };
+
+      // 2. Input → group arrows & group mini-tables
+      drawStageTitle(
+        xSplit + sourceW / 2,
+        splitBoxes[0].y - titleOffset,
+        `Group & Apply (${aggLabel})`,
+        pSplitTable
+      );
+      groups.forEach((g, i) => {
+        const sb = splitBoxes[i];
+        const yStart = fanSpread(inputY, inputH, i, G);
+        const yEnd = sb.cy + (inputY + inputH / 2 - sb.cy) * 0.12;
+        drawCrispArrow(xInput + sourceW + arrowPad, yStart, xSplit - arrowPad, yEnd, pSplitArrow);
+        drawNotebookTable(xSplit, sb.y, splitData[i], sourceSpec, pSplitTable, 0.96 + 0.04 * pSplitTable);
+      });
+
+      // 3. Group → Combine arrows & Combine table
+      splitBoxes.forEach((sb, i) => {
+        const yStart = sb.cy + (combineY + combineH / 2 - sb.cy) * 0.12;
+        const yEnd = fanSpread(combineY, combineH, i, G);
+        drawCrispArrow(xSplit + sourceW + arrowPad, yStart, xCombine - arrowPad, yEnd, pCombineArrow);
+      });
+      drawStageTitle(xCombine + resultW / 2, combineY - titleOffset, 'Combine', pCombineTable);
+      drawNotebookTable(xCombine, combineY, combineRows, resultSpec, pCombineTable, 0.96 + 0.04 * pCombineTable);
+    };
+
     // ── Main Frame Dispatcher ─────────────────────────────────────────
     const renderFrame = () => {
       ctx.save();
@@ -562,7 +845,9 @@ export default function PandasVisualizer({
 
       const dfKeys = Object.keys(viz.dfs).filter((k) => k !== t.out);
 
-      if ((t.mode === 'align' || t.mode === 'concat' || dfKeys.length >= 2) && dfKeys.length >= 2) {
+      if (t.mode === 'groupby' && t.groupby && t.groupby.groups && t.groupby.groups.length > 0) {
+        drawGroupBy(t.groupby, anim);
+      } else if ((t.mode === 'align' || t.mode === 'concat' || dfKeys.length >= 2) && dfKeys.length >= 2) {
         const nameA = dfKeys[0];
         const nameB = dfKeys[1];
         const dfA = viz.dfs[nameA];

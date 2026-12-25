@@ -50,7 +50,16 @@ class DevHandler(BaseHTTPRequestHandler):
         def start_response(status, headers):
             response_started.append((status, headers))
 
-        result = self._pick_wsgi_app()(environ, start_response)
+        try:
+            result = self._pick_wsgi_app()(environ, start_response)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            if not response_started:
+                from backend.runtime.serverless import json_response
+                result = json_response(start_response, 500, {"error": f"{type(e).__name__}: {e}"})
+            else:
+                return
 
         status, headers = response_started[0]
         code = int(status.split(" ", 1)[0])
