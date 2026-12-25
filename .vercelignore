@@ -1,0 +1,7 @@
+# Keep build output and the local venv out of the file set handed to builders.
+# vite build rewrites frontend/dist (new content hashes) while the Python
+# builders run in parallel under `vercel dev`; a stale listing => ENOENT.
+frontend/dist
+dist
+.venv
+.agent

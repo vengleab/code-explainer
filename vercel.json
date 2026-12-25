@@ -10,7 +10,11 @@
       "src": "backend/generate.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": ["backend/fonts/**"],
+        "includeFiles": [
+          "backend/runtime/**",
+          "backend/execution/**",
+          "backend/render/**"
+        ],
         "maxDuration": 10
       }
     },
@@ -18,14 +22,39 @@
       "src": "backend/generate_pandas.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": ["backend/fonts/**"],
+        "includeFiles": [
+          "backend/runtime/**",
+          "backend/execution/**",
+          "backend/render/**"
+        ],
+        "maxDuration": 10
+      }
+    },
+    {
+      "src": "backend/visualize_numpy.py",
+      "use": "@vercel/python",
+      "config": {
+        "includeFiles": ["backend/runtime/**"],
+        "maxDuration": 10
+      }
+    },
+    {
+      "src": "backend/visualize_pandas.py",
+      "use": "@vercel/python",
+      "config": {
+        "includeFiles": ["backend/runtime/**"],
         "maxDuration": 10
       }
     }
   ],
   "routes": [
-    { "src": "/api/generate-pandas", "dest": "backend/generate_pandas.py" },
-    { "src": "/api/(.*)",            "dest": "backend/generate.py" },
-    { "src": "/(.*)",                "dest": "/$1" }
+    { "src": "/dataflow",             "dest": "/index.html" },
+    { "src": "/numpy",                "dest": "/index.html" },
+    { "src": "/pandas",               "dest": "/index.html" },
+    { "src": "/api/visualize-pandas", "dest": "backend/visualize_pandas.py" },
+    { "src": "/api/visualize-numpy",  "dest": "backend/visualize_numpy.py" },
+    { "src": "/api/generate-pandas",  "dest": "backend/generate_pandas.py" },
+    { "src": "/api/(.*)",             "dest": "backend/generate.py" },
+    { "src": "/(.*)",                 "dest": "/$1" }
   ]
 }

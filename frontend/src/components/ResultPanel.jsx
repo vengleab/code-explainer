@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useImperativeHandle, forwardRef } from 'react'
+import { useState, useRef, useEffect, useImperativeHandle, forwardRef, useCallback } from 'react'
 import { codeToB64Url, frameToPngBlob } from '../constants.js'
 
 function b64ToBlob(b64Data, contentType = 'image/gif') {
@@ -15,7 +15,7 @@ function b64ToBlob(b64Data, contentType = 'image/gif') {
  * ResultPanel — fetches GIF + frame steps from the backend, displays an
  * interactive slide-controller player, and provides Copy/Download actions.
  *
- * Exposed via ref.generate(code, ms, endpoint, palette)
+ * Exposed via ref.generate(code, ms, endpoint, palette, quality)
  */
 const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref) {
   const [gifUrl, setGifUrl]         = useState(null)
@@ -24,8 +24,13 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   const [durations, setDurations]   = useState(null)     // number[] ms per frame
   const [frameIndex, setFrameIndex] = useState(0)
   const [isPlaying, setIsPlaying]   = useState(true)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [lastParams, setLastParams] = useState(null)     // { code, ms, endpoint, palette, quality }
-  const imgRef = useRef(null)
+  const [isLaserActive, setIsLaserActive] = useState(false)
+  const [laserPos, setLaserPos] = useState({ x: 50, y: 50, visible: false })
+  const cardRef = useRef(null)
+  const wrapperRef = useRef(null)
+  const imgRef  = useRef(null)
 
   // ── Frame Auto-Play Effect ───────────────────────────────────────────
   useEffect(() => {
@@ -41,7 +46,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
 
   // ── Exposed API ──────────────────────────────────────────────────────
   useImperativeHandle(ref, () => ({
-    async generate(code, ms, endpoint, palette = 'dark', quality = 'medium') {
+    async generate(code, ms, endpoint, palette = 'light', quality = 'medium') {
       setGifUrl(null)
       setGifBlob(null)
       setFrames(null)
@@ -82,9 +87,10 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
           )
           setFrames(parsedFrames)
           setDurations(data.durations || null)
+          onStatus({ text: 'GIF & interactive step player ready ✓', type: 'ok' })
+        } else {
+          onStatus({ text: 'GIF animation ready ✓', type: 'ok' })
         }
-
-        onStatus({ text: 'GIF & step frames ready ✓', type: 'ok' })
       } catch (e) {
         onStatus({ text: String(e), type: 'error' })
       } finally {
@@ -93,34 +99,68 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
     },
   }))
 
-  // ── Slide Controls ───────────────────────────────────────────────────
-  const handleTogglePlay = () => {
-    if (frames && frameIndex >= frames.length - 1 && !isPlaying) {
-      setFrameIndex(0)
+  // ── Fullscreen ONLY for GIF Image Wrapper ────────────────────────────
+  const toggleFullscreen = async () => {
+    if (!document.fullscreenElement && !isFullscreen) {
+      setIsFullscreen(true)
+      try {
+        if (wrapperRef.current?.requestFullscreen) {
+          await wrapperRef.current.requestFullscreen()
+        } else if (wrapperRef.current?.webkitRequestFullscreen) {
+          await wrapperRef.current.webkitRequestFullscreen()
+        }
+      } catch (e) {}
+    } else {
+      setIsFullscreen(false)
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen()
+        } else if (document.webkitExitFullscreen) {
+          await document.webkitExitFullscreen()
+        }
+      } catch (e) {}
     }
-    setIsPlaying(prev => !prev)
   }
 
-  const handleStepPrev = () => {
+  useEffect(() => {
+    function handleFSChange() {
+      const activeFS = !!(document.fullscreenElement || document.webkitFullscreenElement)
+      setIsFullscreen(activeFS)
+    }
+    document.addEventListener('fullscreenchange', handleFSChange)
+    document.addEventListener('webkitfullscreenchange', handleFSChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFSChange)
+      document.removeEventListener('webkitfullscreenchange', handleFSChange)
+    }
+  }, [])
+
+  // ── Slide Controls ───────────────────────────────────────────────────
+  const handleStepPrev = useCallback(() => {
+    if (!frames) return
     setIsPlaying(false)
     setFrameIndex(prev => Math.max(0, prev - 1))
-  }
+  }, [frames])
 
-  const handleStepNext = () => {
-    setIsPlaying(false)
+  const handleStepNext = useCallback(() => {
     if (!frames) return
+    setIsPlaying(false)
     setFrameIndex(prev => Math.min(frames.length - 1, prev + 1))
-  }
+  }, [frames])
 
-  const handleJumpFirst = () => {
+  const handleJumpFirst = useCallback(() => {
     setIsPlaying(false)
     setFrameIndex(0)
-  }
+  }, [])
 
-  const handleJumpLast = () => {
+  const handleJumpLast = useCallback(() => {
     setIsPlaying(false)
     if (frames) setFrameIndex(frames.length - 1)
-  }
+  }, [frames])
+
+  const handleTogglePlay = useCallback(() => {
+    setIsPlaying(prev => !prev)
+  }, [])
 
   const handleSliderChange = (e) => {
     setIsPlaying(false)
@@ -130,58 +170,60 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   // ── Slide-style pointer navigation ───────────────────────────────────
   // Clicking the frame advances to the next step, like clicking through a
   // slide deck (does nothing once the last step is reached).
-  const handleFrameClick = () => {
-    if (!frames || frames.length <= 1) return
+  const handleFrameClick = (e) => {
+    if (e.target !== imgRef.current || !frames || frames.length <= 1) return
     handleStepNext()
   }
 
-  // Keyboard / presenter-remote navigation, matching slideshow conventions:
-  // ArrowRight/PageDown → next, ArrowLeft/PageUp → prev, Space → play/pause,
-  // Home/End → first/last. PageUp/PageDown are what presentation clickers
-  // ("pointers") emit, so the stepper works with a remote like real slides.
+  // Laser Pointer Mouse Tracker
+  const handleMouseMove = (e) => {
+    if (!isLaserActive || !wrapperRef.current) return
+    const rect = wrapperRef.current.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) / rect.width) * 100
+    const y = ((e.clientY - rect.top) / rect.height) * 100
+    setLaserPos({ x, y, visible: true })
+  }
+
+  const handleMouseLeave = () => {
+    setLaserPos(prev => ({ ...prev, visible: false }))
+  }
+
+  // Slide presenter / clicker keyboard navigation & shortcuts
   useEffect(() => {
-    if (!frames || frames.length <= 1) return
-
     function handleKeyDown(e) {
-      const target = e.target
-      if (
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'INPUT' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable
-      ) return
+      const tag = document.activeElement?.tagName?.toLowerCase()
+      if (tag === 'textarea' || tag === 'input') return
 
-      switch (e.key) {
-        case 'ArrowRight':
-        case 'PageDown':
-          e.preventDefault()
-          handleStepNext()
-          break
-        case 'ArrowLeft':
-        case 'PageUp':
-          e.preventDefault()
-          handleStepPrev()
-          break
-        case ' ':
-          e.preventDefault()
-          handleTogglePlay()
-          break
-        case 'Home':
-          e.preventDefault()
-          handleJumpFirst()
-          break
-        case 'End':
-          e.preventDefault()
-          handleJumpLast()
-          break
-        default:
-          break
+      const key = e.key
+      // Next slide keys (Right Arrow, Down Arrow, PageDown, 'n')
+      if (['ArrowRight', 'ArrowDown', 'PageDown', 'n'].includes(key)) {
+        e.preventDefault()
+        handleStepNext()
+      }
+      // Prev slide keys (Left Arrow, Up Arrow, PageUp, 'p')
+      else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'p'].includes(key)) {
+        e.preventDefault()
+        handleStepPrev()
+      }
+      // Jump to first (Home)
+      else if (key === 'Home') {
+        e.preventDefault()
+        handleJumpFirst()
+      }
+      // Jump to last (End)
+      else if (key === 'End') {
+        e.preventDefault()
+        handleJumpLast()
+      }
+      // Play/Pause toggle (Space)
+      else if (key === ' ') {
+        e.preventDefault()
+        handleTogglePlay()
       }
     }
-
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [frames, frameIndex, isPlaying])
+  }, [handleTogglePlay, handleStepPrev, handleStepNext])
 
   // ── Copy / Download Actions ──────────────────────────────────────────
   async function handleCopyGif() {
@@ -210,7 +252,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   async function handleCopySlidesUrl() {
     if (!lastParams) return
     const { code, ms, endpoint, palette, quality = 'medium' } = lastParams
-    const url = `${location.origin}${endpoint}?c=${codeToB64Url(code)}&ms=${ms}&pal=${palette || 'dark'}`
+    const url = `${location.origin}${endpoint}?c=${codeToB64Url(code)}&ms=${ms}&pal=${palette || 'light'}`
     try {
       await navigator.clipboard.writeText(url)
       onStatus({
@@ -222,7 +264,22 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
     }
   }
 
-  if (!gifUrl && (!frames || frames.length === 0)) return null
+  if (!gifUrl && (!frames || frames.length === 0)) {
+    return (
+      <div className="result-card empty-result">
+        <div className="empty-result-content">
+          <div className="empty-icon-ring">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h3>Execution Trace Canvas</h3>
+          <p>Press <strong>⌘+Enter</strong> or click <strong>"Generate Visualization"</strong> to build your step-by-step execution animation.</p>
+        </div>
+      </div>
+    )
+  }
 
   const hasStepper = frames && frames.length > 1
   const displaySrc = hasStepper ? frames[frameIndex] : gifUrl
@@ -230,11 +287,96 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   return (
     <div className="result-card">
       <div
-        className={`result-image-wrapper ${hasStepper ? 'clickable' : ''}`}
+        ref={wrapperRef}
+        className={`result-image-wrapper ${isFullscreen ? 'is-fullscreen' : ''} ${isLaserActive ? 'laser-mode' : ''} ${hasStepper ? 'clickable' : ''}`}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
         onClick={hasStepper ? handleFrameClick : undefined}
         title={hasStepper ? 'Click to advance to the next step (← → keys also work)' : undefined}
       >
         <img ref={imgRef} src={displaySrc} alt="execution step frame" />
+
+        {isLaserActive && laserPos.visible && (
+          <div
+            className="virtual-laser-pointer"
+            style={{ left: `${laserPos.x}%`, top: `${laserPos.y}%` }}
+          />
+        )}
+
+        {isFullscreen && (
+          <>
+            <button
+              type="button"
+              className="fullscreen-exit-btn"
+              onClick={toggleFullscreen}
+              title="Exit Fullscreen (Esc)"
+            >
+              ✕
+            </button>
+
+            {hasStepper && (
+              <div className="fullscreen-controls-bar">
+                <div className="fs-controls-left">
+                  <button
+                    type="button"
+                    className="player-btn fs-btn"
+                    onClick={handleStepPrev}
+                    disabled={frameIndex === 0}
+                    title="Previous Step (←)"
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="player-btn fs-btn play-pause-btn"
+                    onClick={handleTogglePlay}
+                    title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+                  >
+                    {isPlaying ? (
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M8 5v14l11-7z" />
+                      </svg>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="player-btn fs-btn"
+                    onClick={handleStepNext}
+                    disabled={frameIndex === frames.length - 1}
+                    title="Next Step (→)"
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                    </svg>
+                  </button>
+
+                  <span className="fs-step-indicator">
+                    Step <strong>{frameIndex + 1}</strong> of {frames.length}
+                  </span>
+                </div>
+
+                <div className="fs-controls-scrubber">
+                  <input
+                    type="range"
+                    className="player-slider fs-slider"
+                    min={0}
+                    max={frames.length - 1}
+                    value={frameIndex}
+                    onChange={handleSliderChange}
+                  />
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* Slide & Frame Stepper Controller */}
@@ -258,7 +400,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
               className="player-btn"
               onClick={handleStepPrev}
               disabled={frameIndex === 0}
-              title="Previous Step"
+              title="Previous Step (←)"
             >
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
@@ -269,7 +411,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
               type="button"
               className="player-btn play-pause-btn"
               onClick={handleTogglePlay}
-              title={isPlaying ? "Pause" : "Play"}
+              title={isPlaying ? "Pause (Space)" : "Play (Space)"}
             >
               {isPlaying ? (
                 <svg viewBox="0 0 24 24" fill="currentColor">
@@ -287,7 +429,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
               className="player-btn"
               onClick={handleStepNext}
               disabled={frameIndex === frames.length - 1}
-              title="Next Step"
+              title="Next Step (→)"
             >
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
@@ -351,11 +493,33 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
           </svg>
           Copy URL for Google Slides
         </button>
+
+        <button
+          type="button"
+          className={`secondary ${isLaserActive ? 'active-laser' : ''}`}
+          onClick={() => setIsLaserActive(prev => !prev)}
+          title="Toggle Virtual Laser Pointer for Presentations (Key: L)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="3" fill="currentColor" />
+            <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
+          </svg>
+          {isLaserActive ? 'Laser Pointer ON' : 'Laser Pointer'}
+        </button>
+
+        <button type="button" className="secondary" onClick={toggleFullscreen} title="Toggle YouTube-style Fullscreen (Esc to exit)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            {isFullscreen ? (
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            ) : (
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            )}
+          </svg>
+          {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+        </button>
       </div>
     </div>
   )
 })
 
 export default ResultPanel
-
-

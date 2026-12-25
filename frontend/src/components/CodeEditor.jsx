@@ -2,8 +2,8 @@ import { useRef, useEffect, useCallback } from 'react'
 
 // ── Syntax highlighter (Python regex tokenizer) ─────────────────────────
 // Token categories + colors match VSCode's built-in "Monokai" (dark card) and
-// JupyterLab's default CodeMirror theme (light card) — see theme/code-theme.css
-// and backend/pysyntax.py, which mirror this classification for the GIF.
+// JupyterLab's default CodeMirror theme (light card) — see ../styles/code-theme.css
+// and backend/render/pysyntax.py, which mirror this classification for the GIF.
 const PY_STORAGE = new Set(['def', 'class'])          // storage.type — cyan (dark)
 const PY_CONSTANTS = new Set(['True', 'False', 'None']) // constant.language
 const PY_KEYWORDS = new Set([
@@ -109,7 +109,7 @@ function applyTab(textarea, shiftKey) {
  *   filename — label shown in the window title bar
  *   palette  — "dark" | "light"; picks the code card palette
  */
-export default function CodeEditor({ value, onChange, filename = 'main.py', palette = 'dark' }) {
+export default function CodeEditor({ value, onChange, filename = 'main.py', palette = 'dark', presets = [], onKeyDown }) {
   const preRef      = useRef(null)
   const textareaRef = useRef(null)
 
@@ -128,12 +128,14 @@ export default function CodeEditor({ value, onChange, filename = 'main.py', pale
   }, [])
 
   const handleKeyDown = useCallback((e) => {
+    if (onKeyDown) onKeyDown(e)
+    if (e.defaultPrevented) return
     if (e.key !== 'Tab') return
     e.preventDefault()
     applyTab(e.target, e.shiftKey)
     // Notify React of the new value via a synthetic input event
     onChange(e.target.value)
-  }, [onChange])
+  }, [onChange, onKeyDown])
 
   const lineCount = value.split('\n').length
   const charCount = value.length
@@ -149,6 +151,24 @@ export default function CodeEditor({ value, onChange, filename = 'main.py', pale
           </span>
           <span className="filename">{filename}</span>
         </div>
+
+        {presets && presets.length > 0 && (
+          <div className="preset-chips">
+            <span className="preset-label">Templates:</span>
+            {presets.map((preset) => (
+              <button
+                key={preset.name}
+                type="button"
+                className={`preset-chip ${value === preset.code ? 'active' : ''}`}
+                onClick={() => onChange(preset.code)}
+                title={`Load ${preset.name}`}
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+        )}
+
         <span className="stats-tag">
           {lineCount} {lineCount === 1 ? 'line' : 'lines'} • {charCount} chars
         </span>
