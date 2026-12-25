@@ -1154,6 +1154,14 @@ button.primary:disabled {
   height: auto;
 }
 
+.result-image-wrapper.clickable {
+  cursor: pointer;
+}
+
+.result-image-wrapper.clickable:hover {
+  border-color: var(--card-border-hover);
+}
+
 .actions-row {
   display: flex;
   align-items: center;

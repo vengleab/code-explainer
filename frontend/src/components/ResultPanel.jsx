@@ -167,6 +167,14 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
     setFrameIndex(Number(e.target.value))
   }
 
+  // ── Slide-style pointer navigation ───────────────────────────────────
+  // Clicking the frame advances to the next step, like clicking through a
+  // slide deck (does nothing once the last step is reached).
+  const handleFrameClick = (e) => {
+    if (e.target !== imgRef.current || !frames || frames.length <= 1) return
+    handleStepNext()
+  }
+
   // Laser Pointer Mouse Tracker
   const handleMouseMove = (e) => {
     if (!isLaserActive || !wrapperRef.current) return
@@ -280,9 +288,11 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
     <div className="result-card">
       <div
         ref={wrapperRef}
-        className={`result-image-wrapper ${isFullscreen ? 'is-fullscreen' : ''} ${isLaserActive ? 'laser-mode' : ''}`}
+        className={`result-image-wrapper ${isFullscreen ? 'is-fullscreen' : ''} ${isLaserActive ? 'laser-mode' : ''} ${hasStepper ? 'clickable' : ''}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
+        onClick={hasStepper ? handleFrameClick : undefined}
+        title={hasStepper ? 'Click to advance to the next step (← → keys also work)' : undefined}
       >
         <img ref={imgRef} src={displaySrc} alt="execution step frame" />
 
