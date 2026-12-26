@@ -1,0 +1,6 @@
+interface:
+  display_name: "UI Prototype"
+  short_description: "Compare working UI variants in a live picker"
+
+policy:
+  allow_implicit_invocation: false
