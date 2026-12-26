@@ -1,6 +1,15 @@
 export const CODE_PRESETS = {
   python: [
     {
+      name: 'Sum a list',
+      code: `numbers = [3, 5, 2, 4, 6]
+total = 0
+
+for number in numbers:
+    total += number
+    print(total)`,
+    },
+    {
       name: 'Loop & Print',
       code: `fruits = ['apple', 'banana', 'cherry']\n\nfor fruit in fruits:\n    print("-------------------")\n    print(fruit)`,
     },

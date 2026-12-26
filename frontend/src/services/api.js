@@ -74,3 +74,18 @@ export async function fetchPandasModel(code) {
   if (!payload.target || !payload.dfs) return { viz: null, error: 'server returned an unexpected payload' };
   return { viz: payload, error: null };
 }
+
+
+/** Request post-line snapshots without rendering any image frames. */
+export async function fetchWalkthrough(endpoint, code, signal) {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, format: 'trace' }),
+    signal,
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Could not run this snippet.')
+  if (!data.steps?.length) throw new Error('Add a line of executable code and try again.')
+  return data.steps
+}

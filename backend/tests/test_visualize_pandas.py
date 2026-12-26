@@ -108,6 +108,14 @@ class PandasTargetDetectionTests(unittest.TestCase):
         self.assertEqual(model["target"]["mode"], "transform")
         self.assertIn("bonus", model["dfs"]["df"]["columns"])
 
+    def test_column_assignment_keeps_both_tables(self):
+        model = analyze(INIT_DF + "staff = df.copy()\nstaff['bonus'] = staff['salary'] * 0.1")
+        target = model["target"]
+        self.assertEqual(target["source"], "staff")
+        self.assertEqual(target["before"]["columns"], ["dept", "salary"])
+        self.assertEqual(target["column"], "bonus")
+        self.assertEqual(target["result"]["data"][0], ["eng", 90, 9])
+
     def test_sort_values(self):
         model = analyze(INIT_DF + "ranked = df.sort_values(by='salary', ascending=False)")
         self.assertEqual(model["target"]["mode"], "sort")

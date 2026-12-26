@@ -19,6 +19,8 @@ def make_gif_app(route_path, visualizer, quality_presets):
     default_ms = visualizer.default_ms
 
     def _render(code, ms, output_format, palette, quality):
+        if output_format == "trace":
+            return visualizer.build_walkthrough(code)
         preset = quality_presets.get(quality, quality_presets["medium"])
         frames, durations = visualizer.build_frames(
             code, ms=int(ms), code_size=preset["code_size"], scale=preset["scale"], palette=palette)
@@ -39,7 +41,7 @@ def make_gif_app(route_path, visualizer, quality_presets):
             return json_response(start_response, 400, {"error": str(e)})
         except Exception as e:
             return json_response(start_response, 500, {"error": f"{type(e).__name__}: {e}"})
-        if output_format == "json":
+        if output_format in ("json", "trace"):
             return json_response(start_response, 200, result)
         return gif_response(start_response, result)
 
@@ -70,7 +72,7 @@ def make_gif_app(route_path, visualizer, quality_presets):
             start_response,
             payload.get("code", ""),
             payload.get("ms", default_ms),
-            output_format="json" if payload.get("format") == "json" else "gif",
+            output_format=payload.get("format", "gif"),
             palette=payload.get("palette", "dark"),
             quality=payload.get("quality", "medium"),
         )

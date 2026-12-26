@@ -71,7 +71,7 @@ def current_index(step, loop):
         return -1
 
 
-def fix_loop_headers(steps, loops):
+def fix_loop_headers(steps, loops, *, update_bindings=True):
     """Correct `for`-header snapshots and stamp each step's current list index.
 
     Two problems are fixed here, both rooted in the tracer snapshotting locals
@@ -120,7 +120,7 @@ def fix_loop_headers(steps, loops):
             next_step = steps[i + 1] if i + 1 < len(steps) else None
             next_in_body = (next_step and next_step.line is not None
                             and loop.start <= next_step.line <= loop.end)
-            if next_in_body and loop.loop_var in next_step.variables:
+            if update_bindings and next_in_body and loop.loop_var in next_step.variables:
                 step.variables[loop.loop_var] = copy.deepcopy(next_step.variables[loop.loop_var])
         # (2) Stamp the positional index of the innermost active loop per
         #     iterable onto this step (header or body). Innermost-wins keeps

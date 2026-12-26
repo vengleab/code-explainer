@@ -10,11 +10,12 @@ const CH = 560;
 
 function labelOf(viz) {
   const t = viz.target;
-  return `${t.out} = ${t.expr}`;
+  return t.statement || `${t.out} = ${t.expr}`;
 }
 
 function captionFor(viz) {
   const t = viz.target;
+  if (t.before) return `${t.statement}  →  Store the result in the '${t.column}' column of ${t.source}.`;
   if (t.mode === 'align') {
     return `${t.out} = ${t.expr}  →  Index Alignment: matching keys combine values; missing keys result in NaN`;
   }
@@ -340,7 +341,7 @@ export default function PandasVisualizer({
       const rows = dfDict.data;
       const idxs = dfDict.index;
 
-      const cellW = Math.min(80, Math.max(56, (CW * 0.40) / (cols.length + 1)));
+      const cellW = Math.min(80, (CW * 0.40) / (cols.length + 1));
       const cellH = Math.min(38, (CH - 160) / (rows.length + 2));
       const size = Math.min(13, cellH * 0.38);
       const totalW = (cols.length + 1) * cellW;
@@ -847,6 +848,14 @@ export default function PandasVisualizer({
 
       if (t.mode === 'groupby' && t.groupby && t.groupby.groups && t.groupby.groups.length > 0) {
         drawGroupBy(t.groupby, anim);
+      } else if (t.before) {
+        const column = t.result.columns.indexOf(t.column);
+        const left = drawGridTable(52, 108, t.before, 'Before · ' + t.source, C_.mid);
+        const width = Math.min(80 * (t.result.columns.length + 1), CW * 0.40);
+        const right = CW - 52 - width;
+        drawGridTable(right, 108, t.result, 'After · ' + t.source, C_.dark, null, column < 0 ? null : [column], anim);
+        const y = 108 + left.height / 2;
+        arrow(62 + left.width, y, right - 10, y, anim, C_.blue, 2, true);
       } else if ((t.mode === 'align' || t.mode === 'concat' || dfKeys.length >= 2) && dfKeys.length >= 2) {
         const nameA = dfKeys[0];
         const nameB = dfKeys[1];
@@ -1148,7 +1157,9 @@ export default function PandasVisualizer({
                 {MODE_LABEL[viz.target.mode] || viz.target.mode}
               </span>
               <div className="expr">{colorExpr(labelOf(viz))}</div>
-              <div className="note">{noteFor(viz.target.mode)}</div>
+              <div className="note">{viz.target.before
+                ? `Read the table from left to right. The highlighted column stores the result of ${viz.target.expr} for each row.`
+                : noteFor(viz.target.mode)}</div>
             </div>
           ) : (
             <div className="note">Run some Pandas code to detect concept and animate data transformation.</div>

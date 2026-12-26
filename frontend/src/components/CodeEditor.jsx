@@ -109,7 +109,9 @@ function applyTab(textarea, shiftKey) {
  *   filename — label shown in the window title bar
  *   palette  — "dark" | "light"; picks the code card palette
  */
-export default function CodeEditor({ value, onChange, filename = 'main.py', palette = 'dark', presets = [], onKeyDown }) {
+export default function CodeEditor({ value, onChange, filename = 'main.py', palette = 'dark', presets = [], onKeyDown, activeLine, numbered = false }) {
+  const gutter = useRef(null)
+  const marker = useRef(null)
   const preRef      = useRef(null)
   const textareaRef = useRef(null)
 
@@ -122,10 +124,24 @@ export default function CodeEditor({ value, onChange, filename = 'main.py', pale
 
   const handleScroll = useCallback(() => {
     if (preRef.current && textareaRef.current) {
-      preRef.current.scrollTop  = textareaRef.current.scrollTop
+      const top = textareaRef.current.scrollTop
+      if (gutter.current) gutter.current.style.transform = 'translateY(-' + top + 'px)'
+      if (marker.current) marker.current.style.transform = 'translateY(-' + top + 'px)'
+      preRef.current.scrollTop = top
       preRef.current.scrollLeft = textareaRef.current.scrollLeft
     }
   }, [])
+
+  useEffect(() => {
+    const editor = textareaRef.current
+    if (activeLine && editor) {
+      const height = parseFloat(getComputedStyle(editor).lineHeight)
+      const offset = (activeLine - 1) * height
+      if (offset < editor.scrollTop || offset + height + 42 > editor.scrollTop + editor.clientHeight)
+        editor.scrollTop = Math.max(0, offset - height)
+    }
+    handleScroll()
+  }, [activeLine, value, handleScroll])
 
   const handleKeyDown = useCallback((e) => {
     if (onKeyDown) onKeyDown(e)
@@ -142,7 +158,7 @@ export default function CodeEditor({ value, onChange, filename = 'main.py', pale
 
   return (
     <div className={'code-window' + (palette === 'light' ? ' is-light' : '')}>
-      <div className="code-titlebar">
+      {!numbered && <div className="code-titlebar">
         <div className="titlebar-left">
           <span className="dots">
             <span className="dot red" />
@@ -172,11 +188,18 @@ export default function CodeEditor({ value, onChange, filename = 'main.py', pale
         <span className="stats-tag">
           {lineCount} {lineCount === 1 ? 'line' : 'lines'} • {charCount} chars
         </span>
-      </div>
+      </div>}
       <div className="code-wrap">
+        {numbered && <>
+          <div ref={marker} className="current-row" hidden={!activeLine} style={{'--row': (activeLine || 1) - 1}}/>
+          <div ref={gutter} className="line-gutter" aria-hidden="true">
+            {Array.from({length: lineCount}, (_, i) => <div className={i + 1 === activeLine ? 'current' : ''} key={i}>{i+1}</div>)}
+          </div>
+        </>}
         <pre ref={preRef} aria-hidden="true"><code /></pre>
         <textarea
           ref={textareaRef}
+          aria-label={filename + " source code"}
           value={value}
           onChange={e => onChange(e.target.value)}
           onScroll={handleScroll}

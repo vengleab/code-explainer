@@ -284,13 +284,30 @@ def analyze(source: str) -> dict:
     tree = parse_source(source, ALLOWED_IMPORTS, "write some Pandas code first")
     index, node, out_name = _find_target(tree)
     execution = ModelExecution(ALLOWED_IMPORTS)
+    namespace = execution.namespace
+    statement = tree.body[index]
+    assignment = None
     with model_errors():
         execution.run(tree.body[:index])
-        result = execution.evaluate(node)
+        target = statement.targets[0] if isinstance(statement, ast.Assign) else None
+        match target:
+            case ast.Subscript(value=ast.Name(id=name), slice=ast.Constant(value=str() as column)) \
+                    if type(namespace.get(name)).__name__ == "DataFrame" and _is_df_or_series(namespace[name]):
+                # The RHS alone would display a Series and lose the assigned column.
+                before = _to_df_dict(namespace[name], name)
+                execution.run([statement])
+                result = namespace[name]
+                out_name = name
+                assignment = {"before": before, "column": column, "statement": ast.unparse(statement)}
+            case _:
+                result = execution.evaluate(node)
 
-    namespace = execution.namespace
-    groupby = _extract_groupby_call(node)
-    mode, root = _operation(node, groupby)
+    if assignment:
+        groupby = None
+        mode, root = "transform", out_name
+    else:
+        groupby = _extract_groupby_call(node)
+        mode, root = _operation(node, groupby)
     source_name = root or "df"
     result_dict = _to_df_dict(result, out_name)
     rows, cols = _active_indices(namespace.get(source_name), result, mode)
@@ -303,6 +320,8 @@ def analyze(source: str) -> dict:
         "active_rows": rows,
         "active_cols": cols,
     }
+    if assignment:
+        target.update(assignment)
     if groupby is not None and root:
         info = _build_groupby_payload(groupby, namespace.get(root), result)
         if info is not None:

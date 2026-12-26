@@ -7,12 +7,14 @@ if __package__ == "controllers":
     from models.loops import find_for_loops, fix_loop_headers
     from models.masks import find_array_mask_filters
     from models.tracer import PandasTracer, PythonTracer
+    from models.walkthrough import walkthrough
     from views.composer import PandasComposer, PythonComposer
     from views.theme import get_palette
 else:
     from ..models.loops import find_for_loops, fix_loop_headers
     from ..models.masks import find_array_mask_filters
     from ..models.tracer import PandasTracer, PythonTracer
+    from ..models.walkthrough import walkthrough
     from ..views.composer import PandasComposer, PythonComposer
     from ..views.theme import get_palette
 
@@ -32,6 +34,10 @@ class Visualizer:
         self.allowed_imports = allowed_imports
 
     # ── hooks ─────────────────────────────────────────────────────────
+    def build_walkthrough(self, source):
+        steps = self.tracer_type(self.allowed_imports).trace(source)
+        return walkthrough(source, steps)
+
     def _trace_and_analyze(self, source):
         """Return (steps, context). Override per mode."""
         raise NotImplementedError
@@ -53,11 +59,11 @@ class Visualizer:
 
 
 class PythonVisualizer(Visualizer):
-    # Timings inherited from Visualizer (see the note there).
+    tracer_type = PythonTracer
 
     def _trace_and_analyze(self, source):
         loops = find_for_loops(source)
-        steps = fix_loop_headers(PythonTracer(self.allowed_imports).trace(source), loops)
+        steps = fix_loop_headers(self.tracer_type(self.allowed_imports).trace(source), loops)
         return steps, loops
 
     def _make_composer(self, palette_colors, code_size, context):
@@ -65,12 +71,13 @@ class PythonVisualizer(Visualizer):
 
 
 class PandasVisualizer(Visualizer):
+    tracer_type = PandasTracer
     default_ms = 1100
     default_code_size = 17
     final_duration_mult = 2.4
 
     def _trace_and_analyze(self, source):
-        steps = PandasTracer(self.allowed_imports).trace(source)
+        steps = self.tracer_type(self.allowed_imports).trace(source)
         return steps, find_array_mask_filters(source)
 
     def _make_composer(self, palette_colors, code_size, context):

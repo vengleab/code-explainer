@@ -32,6 +32,10 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   const wrapperRef = useRef(null)
   const imgRef  = useRef(null)
 
+  useEffect(() => {
+    if (gifUrl) return () => URL.revokeObjectURL(gifUrl)
+  }, [gifUrl])
+
   // ── Frame Auto-Play Effect ───────────────────────────────────────────
   useEffect(() => {
     if (!isPlaying || !frames || frames.length <= 1) return
@@ -192,7 +196,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
   useEffect(() => {
     function handleKeyDown(e) {
       const tag = document.activeElement?.tagName?.toLowerCase()
-      if (tag === 'textarea' || tag === 'input') return
+      if (!frames || tag === 'textarea' || tag === 'input' || tag === 'select' || (tag === 'button' && e.key === ' ')) return
 
       const key = e.key
       // Next slide keys (Right Arrow, Down Arrow, PageDown, 'n')
@@ -275,7 +279,7 @@ const ResultPanel = forwardRef(function ResultPanel({ onStatus, onLoading }, ref
             </svg>
           </div>
           <h3>Execution Trace Canvas</h3>
-          <p>Press <strong>⌘+Enter</strong> or click <strong>"Generate Visualization"</strong> to build your step-by-step execution animation.</p>
+          <p>Choose a speed and quality, then generate the GIF to preview, copy or download it.</p>
         </div>
       </div>
     )
