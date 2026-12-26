@@ -6,26 +6,42 @@ progress for simple `for` loops, and captured stdout.
 
 ## Layout
 
-Deployed as two Vercel [Services](https://vercel.com/docs/services) in one
-project — a static frontend and a Python backend — wired together in
-`vercel.json`.
+The React frontend calls four Python WSGI apps. Each entrypoint stays at the
+root of `backend/` so the local server and Vercel use the same routes.
 
-- `codegif.py` — the original standalone CLI (unchanged): `python codegif.py myscript.py -o out.gif`
-- `frontend/index.html` — the `frontend` service: single-page UI, textarea in,
-  GIF out
-- `backend/generate.py` — the `backend` service: a WSGI app (`generate:app`)
-  exposing the same trace/render pipeline as `codegif.py` over HTTP —
-  `POST /api/generate {"code": "...", "ms": 900}` -> `image/gif` bytes
-- `backend/render/fonts/` — bundled Roboto Mono (OFL-licensed) so rendering doesn't
-  depend on fonts being present on the deploy machine
-- `backend/pyproject.toml` / `backend/uv.lock` — Vercel's Python builder
-  resolves dependencies with `uv`; `backend/requirements.txt` is kept only
-  as a convenience for a plain `pip install -r requirements.txt` locally
-- `vercel.json` — declares both services (with the backend's `entrypoint`
-  and `functions` config for bundling fonts) and the top-level rewrites that
-  route `/api/*` to the backend and everything else to the frontend
+| Route | Entrypoint | Output |
+| --- | --- | --- |
+| `/api/generate` | `generate.py` | Python execution GIF or interactive frames |
+| `/api/generate-pandas` | `generate_pandas.py` | pandas and NumPy execution GIF or interactive frames |
+| `/api/visualize-numpy` | `visualize_numpy.py` | Array data and an operation for the browser canvas |
+| `/api/visualize-pandas` | `visualize_pandas.py` | DataFrames and an operation for the browser canvas |
+
+### Backend MVC structure
+
+- [Models](backend/models/) validate and execute snippets, trace variables and
+  analyze the selected NumPy or pandas operation.
+- [Views](backend/views/) draw and encode frames, load the bundled Roboto Mono
+  fonts and format GIF and JSON responses.
+- [Controllers](backend/controllers/) route requests, select the model and view,
+  and map execution errors to HTTP responses.
+
+For example, a Python GIF request goes through `controllers/gif.py` to
+`controllers/visualizer.py`. It uses `models/tracer.py` and `models/loops.py`
+to build execution steps, then passes them to `views/composer.py`.
+The GIF controller returns the encoded frames using `views/encoding.py` and
+`views/responses.py`. Canvas requests use `controllers/canvas.py` and return
+JSON for the frontend to draw.
+
+The Python builder uses `backend/pyproject.toml` and `backend/uv.lock`.
+`vercel.json` lists the files bundled with each function.
 
 ## Local development
+
+Run `make dev` with the frontend dependencies installed and Python 3.12+ in
+`.venv` with `backend/requirements.txt` installed. Run `make test` from the
+repository root to check the backend and the serverless entrypoints.
+
+You can also run the project through Vercel locally.
 
 ```bash
 npm i -g vercel   # once

@@ -2,14 +2,10 @@
 Tests for pandas_model.analyze() — the data model behind the Pandas canvas visualizer page.
 """
 import json
-import os
-import sys
 import unittest
 from io import BytesIO
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
-from backend.pandas_model import analyze, ModelError
+from backend.models.pandas_model import analyze, ModelError
 from backend import visualize_pandas
 
 HEADER = "import pandas as pd\nimport numpy as np\n"
@@ -85,6 +81,27 @@ class PandasTargetDetectionTests(unittest.TestCase):
         self.assertEqual(model["target"]["mode"], "filter")
         self.assertEqual(model["target"]["out"], "top")
         self.assertEqual(len(model["dfs"]["top"]["data"]), 2)
+
+    def test_filter_highlights_rows_but_not_all_columns(self):
+        target = analyze(INIT_DF + "df[df['salary'] < 80]")["target"]
+        self.assertEqual(target["active_rows"], [1, 2])
+        self.assertIsNone(target["active_cols"])
+
+    def test_selection_highlights_source_column_by_position(self):
+        target = analyze(INIT_DF + "staff = df\nstaff[['salary']]")["target"]
+        self.assertEqual(target["mode"], "slice")
+        self.assertEqual(target["source"], "staff")
+        self.assertEqual(target["active_cols"], [1])
+
+    def test_multi_key_groupby_with_named_aggregation(self):
+        code = INIT_DF + "df['team'] = ['a', 'a', 'b']\n" + (
+            "df.groupby(by=['dept', 'team'])['salary'].agg('sum')"
+        )
+        groupby = analyze(code)["target"]["groupby"]
+        self.assertEqual(groupby["keys"], ["dept", "team"])
+        self.assertEqual(groupby["agg"], "sum")
+        self.assertEqual(groupby["groups"][0]["row_indices"], [0, 1])
+        self.assertEqual(groupby["groups"][0]["apply"]["data"], [["eng", "a", 150]])
 
     def test_new_column_assignment(self):
         model = analyze(INIT_DF + "df['bonus'] = df['salary'] * 0.1")

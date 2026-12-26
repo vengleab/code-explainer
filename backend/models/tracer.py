@@ -1,5 +1,5 @@
 """
-backend/execution/tracer.py — execute a snippet under sys.settrace and snapshot each line.
+backend/models/tracer.py — execute a snippet under sys.settrace and snapshot each line.
 
 `Tracer` (Template Method) owns the machinery that is identical for both
 visualizers: the AST safety pre-check, compiling, the settrace line/return loop,
@@ -23,24 +23,23 @@ import io
 import sys
 import time
 import types
+from contextlib import redirect_stdout
 
-# Same-subpackage sibling — resolves in both environments, so it stays OUT of the
-# try below (a shared block would make a cross-package failure report *this* line).
-from .models import Step, PythonStep
-
-try:  # dev: backend.execution.tracer, so `..` is backend
-    from ..runtime.sandbox import (check_safe, make_restricted_globals,
-                                   StepLimitExceeded, ExecutionTimeout,
-                                   MAX_STEPS, TRACE_TIMEOUT_SECONDS)
-except ImportError:  # Vercel: execution.tracer, so `..` is beyond the top level
-    from runtime.sandbox import (check_safe, make_restricted_globals,
-                                 StepLimitExceeded, ExecutionTimeout,
-                                 MAX_STEPS, TRACE_TIMEOUT_SECONDS)
+from .sandbox import (
+    MAX_STEPS,
+    TRACE_TIMEOUT_SECONDS,
+    ExecutionTimeout,
+    StepLimitExceeded,
+    check_safe,
+    make_restricted_globals,
+)
+from .steps import PythonStep, Step
 
 
 class Tracer:
-    """Base tracer. Subclass and override the four hooks below."""
+    """Base tracer. Subclasses select a step type and snapshot policy."""
 
+    step_type = Step
     filename = "<snippet>"          # compile name + the frame filter key
     trace_into_nonrecording = True  # keep tracing (vs stop) in frames we don't record
     track_return = False            # capture final state from the return event?
@@ -62,8 +61,8 @@ class Tracer:
         raise NotImplementedError
 
     def make_step(self, line, variables, stdout, is_final=False, error=None):
-        """Build the Step subclass this tracer emits. Override."""
-        raise NotImplementedError
+        return self.step_type(line=line, variables=variables, stdout=stdout,
+                              is_final=is_final, error=error)
 
     # ── template method ───────────────────────────────────────────────
     def trace(self, source):
@@ -73,9 +72,10 @@ class Tracer:
         steps = []
         stdout_buffer = io.StringIO()
         start_time = time.monotonic()
-        last_return_vars = [None]  # boxed so the closure can rebind it
+        last_return_vars = None
 
         def tracer(frame, event, arg):
+            nonlocal last_return_vars
             if not self.should_record(frame):
                 return tracer if self.trace_into_nonrecording else None
             if event == "line":
@@ -89,25 +89,24 @@ class Tracer:
                 # Fires once the traced frame finishes; the only point where the
                 # effect of the *last* executed line is observable (line events
                 # snapshot *before* each line runs).
-                last_return_vars[0] = self.snapshot(frame)
+                last_return_vars = self.snapshot(frame)
             return tracer
 
-        real_stdout = sys.stdout
-        sys.stdout = stdout_buffer
-        sys.settrace(tracer)
         namespace = make_restricted_globals(self.allowed_imports)
         error_message = None
-        try:
-            exec(compiled, namespace)
-        except (StepLimitExceeded, ExecutionTimeout) as e:
-            error_message = str(e)
-        except Exception as e:
-            error_message = f"{type(e).__name__}: {e}"
-        finally:
-            sys.settrace(None)
-            sys.stdout = real_stdout
+        with redirect_stdout(stdout_buffer):
+            previous_trace = sys.gettrace()
+            sys.settrace(tracer)
+            try:
+                exec(compiled, namespace)
+            except (StepLimitExceeded, ExecutionTimeout) as exc:
+                error_message = str(exc)
+            except Exception as exc:
+                error_message = f"{type(exc).__name__}: {exc}"
+            finally:
+                sys.settrace(previous_trace)
 
-        final_vars = self.final_variables(namespace, last_return_vars[0], steps)
+        final_vars = self.final_variables(namespace, last_return_vars, steps)
         steps.append(self.make_step(None, final_vars, stdout_buffer.getvalue(),
                                     is_final=True, error=error_message))
         return steps
@@ -122,7 +121,7 @@ def _is_showable(value):
 class PythonTracer(Tracer):
     """Plain-Python tracer: deep-copies every showable local per line."""
 
-    filename = "<snippet>"
+    step_type = PythonStep
     track_return = True
 
     def snapshot(self, frame):
@@ -140,10 +139,6 @@ class PythonTracer(Tracer):
         if last_return_vars:
             return last_return_vars
         return steps[-1].variables if steps else {}
-
-    def make_step(self, line, variables, stdout, is_final=False, error=None):
-        return PythonStep(line=line, variables=variables, stdout=stdout,
-                          is_final=is_final, error=error)
 
 
 def _snapshot_pandas_value(value):
@@ -173,9 +168,10 @@ class PandasTracer(Tracer):
     def should_record(self, frame):
         return frame.f_code.co_filename == self.filename and frame.f_code.co_name == "<module>"
 
-    def snapshot(self, frame):
+    @staticmethod
+    def _snapshot_variables(variables):
         snapshot = {}
-        for name, value in frame.f_locals.items():
+        for name, value in variables.items():
             if name.startswith("__"):
                 continue
             kept, copied = _snapshot_pandas_value(value)
@@ -183,17 +179,8 @@ class PandasTracer(Tracer):
                 snapshot[name] = copied
         return snapshot
 
-    def final_variables(self, namespace, last_return_vars, steps):
-        # Pandas reads end state from the namespace, not a return event.
-        final = {}
-        for name, value in namespace.items():
-            if name.startswith("__"):
-                continue
-            kept, copied = _snapshot_pandas_value(value)
-            if kept:
-                final[name] = copied
-        return final
+    def snapshot(self, frame):
+        return self._snapshot_variables(frame.f_locals)
 
-    def make_step(self, line, variables, stdout, is_final=False, error=None):
-        return Step(line=line, variables=variables, stdout=stdout,
-                    is_final=is_final, error=error)
+    def final_variables(self, namespace, last_return_vars, steps):
+        return self._snapshot_variables(namespace)

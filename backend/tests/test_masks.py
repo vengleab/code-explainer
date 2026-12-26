@@ -1,19 +1,13 @@
-"""Unit tests for execution/masks.py's `child = parent[parent <cmp> constant]` detector.
+"""Unit tests for models/masks.py's `child = parent[parent <cmp> constant]` detector.
 
 Only this exact shape should match — anything else (a slice, a variable threshold,
 a mask against a different array, a multi-condition mask) must yield no filter, so
 composer.py's cell-mask highlighting stays off by default rather than guessing.
 """
-import os
-import sys
 import unittest
 
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-import numpy as np  # noqa: E402
-from execution.masks import ArrayMaskFilter, apply_cmp, find_array_mask_filters  # noqa: E402
+import numpy as np
+from backend.models.masks import ArrayMaskFilter, apply_cmp, find_array_mask_filters
 
 
 class TestFindArrayMaskFilters(unittest.TestCase):

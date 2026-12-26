@@ -17,20 +17,12 @@ No third-party test runner required:  python -m unittest discover backend/tests
 (also discoverable by pytest, since these are unittest.TestCase classes).
 """
 import io
-import os
-import sys
 import unittest
 
-# The backend modules fall back to top-level imports (`from render.theme import ...`)
-# on the serverless runtime, so the backend dir must be importable as a flat path.
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-import generate  # noqa: E402  (thin entrypoint: ALLOWED_IMPORTS + build_frames re-export)
-from runtime.sandbox import check_safe, UnsafeCodeError, MAX_STEPS  # noqa: E402
-from execution.tracer import PythonTracer  # noqa: E402
-from execution.loops import find_for_loops, fix_loop_headers, active_loop, current_index  # noqa: E402
+from backend import generate, generate_pandas
+from backend.models.sandbox import check_safe, UnsafeCodeError, MAX_STEPS, STDLIB_IMPORTS
+from backend.models.tracer import PythonTracer
+from backend.models.loops import find_for_loops, fix_loop_headers, active_loop, current_index
 
 
 def trace(src):
@@ -338,21 +330,17 @@ class TestImportPolicyComposition(unittest.TestCase):
               "datetime", "re", "json", "statistics", "decimal", "fractions"}
 
     def test_shared_base_set(self):
-        from runtime.sandbox import STDLIB_IMPORTS
         self.assertEqual(set(STDLIB_IMPORTS), self.STDLIB)
 
     def test_plain_python_endpoint_is_stdlib_only(self):
         self.assertEqual(set(generate.ALLOWED_IMPORTS), self.STDLIB)
 
     def test_pandas_endpoint_adds_only_the_data_stack(self):
-        import generate_pandas
         self.assertEqual(set(generate_pandas.ALLOWED_IMPORTS),
                          self.STDLIB | {"pandas", "numpy", "pd", "np"})
 
     def test_endpoints_do_not_share_a_mutable_set(self):
         # A stray mutation on one endpoint must not reach the other, nor the base.
-        from runtime.sandbox import STDLIB_IMPORTS
-        import generate_pandas
         self.assertIsNot(generate.ALLOWED_IMPORTS, generate_pandas.ALLOWED_IMPORTS)
         self.assertIsInstance(STDLIB_IMPORTS, frozenset)
 
@@ -397,7 +385,7 @@ class TestRenderSmoke(unittest.TestCase):
 class TestWsgiStatusCodes(unittest.TestCase):
     """The GIF endpoint's HTTP status contract.
 
-    This exists to pin the 400 path in runtime/serverless.py, which is the one
+    This exists to pin the 400 path in controllers/gif.py, which is the one
     place an import mistake shows up as a *wrong status* rather than a crash:
     it catches UnsafeCodeError by class, so if sandbox.py is ever loaded under
     two module names in one process, the `except` misses and a rejected snippet
@@ -417,7 +405,6 @@ class TestWsgiStatusCodes(unittest.TestCase):
         self.assertTrue(status.startswith("400"), status)
 
     def test_unsafe_code_is_400_on_the_pandas_endpoint(self):
-        import generate_pandas
         status = self._post(generate_pandas, "/api/generate-pandas",
                             b'{"code": "import socket"}')
         self.assertTrue(status.startswith("400"), status)

@@ -1,5 +1,5 @@
 """
-backend/render/composer.py — frame composition (UI, Strategy pattern).
+backend/views/composer.py — frame composition (UI, Strategy pattern).
 
 A composer owns layout: it computes the frame geometry from all steps, then for
 each step constructs the right panels (panels.py) at the right coordinates and
@@ -11,21 +11,19 @@ Panels do the drawing; the composer does the arithmetic. The small per-frame
 "which grid changed / how to order grids" decisions for pandas live here (they
 are presentation ordering, not drawing) alongside the geometry.
 """
-# Same-subpackage siblings — these resolve in both environments, so they stay OUT
-# of the try below (a shared block would make a cross-package failure report one
-# of *these* lines instead of the real one).
-from .canvas import Canvas, load_font, MONO, MONO_B
-from . import panels as _panels
-
-try:  # dev: backend.render.composer, so `..` is backend
-    from ..execution.loops import active_loop, current_index
-    from ..execution.masks import apply_cmp
-except ImportError:  # Vercel: render.composer, so `..` is beyond the top level
-    from execution.loops import active_loop, current_index
-    from execution.masks import apply_cmp
-
 import numpy as np
 import pandas as pd
+from PIL import Image
+
+from . import panels as _panels
+from .canvas import Canvas, load_font, MONO, MONO_B
+
+if __package__ == "views":
+    from models.loops import active_loop, current_index
+    from models.masks import apply_cmp
+else:
+    from ..models.loops import active_loop, current_index
+    from ..models.masks import apply_cmp
 
 
 def as_frame(obj):
@@ -57,6 +55,18 @@ class FrameComposer:
 
     def compose(self, step, step_idx, steps, src_lines, layout):
         raise NotImplementedError
+
+    def render_frames(self, steps, src_lines, scale):
+        """Use a single layout for the animation so panels stay aligned."""
+        layout = self.compute_layout(steps, src_lines)
+        frames = []
+        for i, step in enumerate(steps):
+            frame = self.compose(step, i, steps, src_lines, layout)
+            if scale != 1.0:
+                size = (max(1, int(frame.width * scale)), max(1, int(frame.height * scale)))
+                frame = frame.resize(size, Image.LANCZOS)
+            frames.append(frame)
+        return frames
 
     def _char_width(self):
         """Width of an 'm' in the code font (used for panel-width sizing)."""
@@ -114,7 +124,7 @@ class PythonComposer(FrameComposer):
 
         Mirrors the old render(): the active loop's list drives it, falling back
         to the first tracked loop's iterable so the panel still shows something
-        before/after the loop runs. The index itself comes from execution/loops.py.
+        before/after the loop runs. The index itself comes from models/loops.py.
         """
         current_line = step.line
         current_loop = active_loop(current_line, self.loops)
@@ -264,7 +274,7 @@ class PandasComposer(FrameComposer):
         return ordered, row_status
 
     def _compute_cell_masks(self, step):
-        """Per-cell pass/fail for each detected array mask filter (execution/masks.py),
+        """Per-cell pass/fail for each detected array mask filter (models/masks.py),
         re-verified against this step's live values.
 
         Unlike _order_grids' row_status (which trusts pandas index labels), this

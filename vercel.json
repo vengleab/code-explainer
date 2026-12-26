@@ -11,9 +11,9 @@
       "use": "@vercel/python",
       "config": {
         "includeFiles": [
-          "backend/runtime/**",
-          "backend/execution/**",
-          "backend/render/**"
+          "backend/controllers/**",
+          "backend/models/**",
+          "backend/views/**"
         ],
         "maxDuration": 10
       }
@@ -23,9 +23,9 @@
       "use": "@vercel/python",
       "config": {
         "includeFiles": [
-          "backend/runtime/**",
-          "backend/execution/**",
-          "backend/render/**"
+          "backend/controllers/**",
+          "backend/models/**",
+          "backend/views/**"
         ],
         "maxDuration": 10
       }
@@ -34,7 +34,12 @@
       "src": "backend/visualize_numpy.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": ["backend/runtime/**"],
+        "includeFiles": [
+          "backend/controllers/**",
+          "backend/models/**",
+          "backend/views/__init__.py",
+          "backend/views/responses.py"
+        ],
         "maxDuration": 10
       }
     },
@@ -42,7 +47,12 @@
       "src": "backend/visualize_pandas.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": ["backend/runtime/**"],
+        "includeFiles": [
+          "backend/controllers/**",
+          "backend/models/**",
+          "backend/views/__init__.py",
+          "backend/views/responses.py"
+        ],
         "maxDuration": 10
       }
     }

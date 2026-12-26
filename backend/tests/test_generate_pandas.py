@@ -8,19 +8,14 @@ pieces most likely to regress:
   * PandasVisualizer.build_frames() — end-to-end render smoke (compose() must not
     crash on new-column, fillna/NaN, filter-subset, ndarray, and error snippets).
 """
-import os
-import sys
 import unittest
 
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
+import numpy as np
+import pandas as pd
 
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-import generate_pandas  # noqa: E402
-from execution.tracer import PandasTracer  # noqa: E402
-from render.composer import as_frame  # noqa: E402
+from backend import generate_pandas
+from backend.models.tracer import PandasTracer
+from backend.views.composer import as_frame
 
 
 def trace(src):
@@ -100,8 +95,8 @@ class TestPandasTrace(unittest.TestCase):
         # Regression: as_frame gives every ndarray a synthetic RangeIndex, so a
         # plain submatrix slice (not a row filter) must not trigger the
         # DataFrame-filter row_status/strikethrough heuristic in _order_grids.
-        from render.composer import PandasComposer
-        from render.theme import get_palette
+        from backend.views.composer import PandasComposer
+        from backend.views.theme import get_palette
 
         src = (
             "import numpy as np\n"
@@ -130,9 +125,9 @@ class TestArrayMaskCellHighlighting(unittest.TestCase):
     behind `C = A[A > 50]` in the App.jsx pandas-mode GIF pipeline."""
 
     def _composer_for(self, src):
-        from render.composer import PandasComposer
-        from render.theme import get_palette
-        from execution.masks import find_array_mask_filters
+        from backend.views.composer import PandasComposer
+        from backend.views.theme import get_palette
+        from backend.models.masks import find_array_mask_filters
 
         steps = trace(src)
         composer = PandasComposer(get_palette("light"), 17, mask_filters=find_array_mask_filters(src))

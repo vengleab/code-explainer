@@ -1,43 +1,29 @@
+"""Build GIF frames by tracing, analyzing and rendering each execution step.
+
+PythonVisualizer corrects loop headers and passes loop metadata to the composer.
+PandasVisualizer identifies array masks for cell highlighting.
 """
-backend/visualizer.py — the pipeline orchestrator (Template Method).
+if __package__ == "controllers":
+    from models.loops import find_for_loops, fix_loop_headers
+    from models.masks import find_array_mask_filters
+    from models.tracer import PandasTracer, PythonTracer
+    from views.composer import PandasComposer, PythonComposer
+    from views.theme import get_palette
+else:
+    from ..models.loops import find_for_loops, fix_loop_headers
+    from ..models.masks import find_array_mask_filters
+    from ..models.tracer import PandasTracer, PythonTracer
+    from ..views.composer import PandasComposer, PythonComposer
+    from ..views.theme import get_palette
 
-`Visualizer.build_frames` owns the fixed pipeline shape shared by both modes:
-
-    trace  →  analyze  →  compose each step into a frame  →  (optional downscale)
-
-Subclasses fill in the two mode-specific steps:
-
-  - _trace_and_analyze(source) — run the right tracer, then any post-processing
-    (the plain-Python mode fixes loop headers; pandas has nothing to analyze),
-    returning the steps plus any context the composer needs (the loops list).
-  - _make_composer(palette, code_size, context) — build the matching composer.
-
-This is the seam that used to be a whole duplicated build_frames() in each
-generate*.py file.
-"""
-try:  # package import in dev (imported as backend.visualizer)
-    from .runtime.sandbox import MS_MIN, MS_MAX
-    from .render.theme import get_palette
-    from .execution.tracer import PythonTracer, PandasTracer
-    from .execution.loops import find_for_loops, fix_loop_headers
-    from .execution.masks import find_array_mask_filters
-    from .render.composer import PythonComposer, PandasComposer
-except ImportError:  # top-level module on the serverless runtime
-    from runtime.sandbox import MS_MIN, MS_MAX
-    from render.theme import get_palette
-    from execution.tracer import PythonTracer, PandasTracer
-    from execution.loops import find_for_loops, fix_loop_headers
-    from execution.masks import find_array_mask_filters
-    from render.composer import PythonComposer, PandasComposer
-
-from PIL import Image
+MS_MIN, MS_MAX = 200, 2000
 
 
 class Visualizer:
     """Base pipeline. Construct with the endpoint's allowed-import policy."""
 
     # The plain-Python timings; PandasVisualizer overrides all three. Also read
-    # by serverless.make_app, so `default_ms` is defined only here.
+    # by gif.make_gif_app, so `default_ms` is defined only here.
     default_ms = 900
     default_code_size = 34
     final_duration_mult = 2.6   # the last frame lingers this many x longer
@@ -59,20 +45,10 @@ class Visualizer:
         ms = self.default_ms if ms is None else ms
         code_size = self.default_code_size if code_size is None else code_size
         ms = max(MS_MIN, min(MS_MAX, ms))
-        src_lines = source.splitlines()
         steps, context = self._trace_and_analyze(source)
         composer = self._make_composer(get_palette(palette), code_size, context)
-        layout = composer.compute_layout(steps, src_lines)
-
-        frames, durations = [], []
-        for i, step in enumerate(steps):
-            frame = composer.compose(step, i, steps, src_lines, layout)
-            if scale != 1.0:
-                new_w = max(1, int(frame.width * scale))
-                new_h = max(1, int(frame.height * scale))
-                frame = frame.resize((new_w, new_h), Image.LANCZOS)
-            frames.append(frame)
-            durations.append(int(ms * self.final_duration_mult) if step.is_final else ms)
+        frames = composer.render_frames(steps, source.splitlines(), scale)
+        durations = [int(ms * self.final_duration_mult) if step.is_final else ms for step in steps]
         return frames, durations
 
 

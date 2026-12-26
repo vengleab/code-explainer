@@ -1,36 +1,17 @@
-"""
-backend/runtime/sandbox.py — the safety layer shared by both visualizers.
+"""Shared safety checks for GIF tracing and canvas analysis.
 
-Both endpoints execute arbitrary user-submitted Python in-process, so this is
-the single home for the defense-in-depth that used to be duplicated (verbatim)
-in generate.py and generate_pandas.py:
-
-  - check_safe()            — AST pre-check (denylist)
-  - make_restricted_globals — reduced __builtins__ + a guarded __import__
-  - MAX_CODE_LEN/MAX_STEPS/TRACE_TIMEOUT_SECONDS — the caps the tracer enforces
-
-SAFETY NOTE (unchanged from before): this is best-effort sandboxing in the same
-process, NOT a real isolation boundary (no seccomp/gVisor/VM). It blocks the
-obvious escape routes (file/network/process access, dunder introspection) but
-must be paired with the platform's own maxDuration backstop. Do not weaken any
-layer here.
-
-What this module deliberately does NOT own is *which* imports each endpoint
-allows — that policy differs per endpoint (the pandas endpoint additionally
-allows pandas/numpy; the numpy data endpoint is narrower still), so
-`allowed_imports` is passed in by the caller rather than hardcoded here.
-`STDLIB_IMPORTS` below is only the shared base list the two GIF endpoints build
-their policy from, so the same twelve names are not spelled out twice.
+Each endpoint supplies its own allowed imports. The AST check covers the
+whole source, and restricted globals enforce the same import policy at runtime.
+Execution stays in-process, so the platform timeout remains a backstop.
 """
 import ast
 import builtins as _builtins
 
 # Caps. Kept here because they bound untrusted execution; the tracer reads
-# MAX_STEPS/TRACE_TIMEOUT_SECONDS, the HTTP layer reads MAX_CODE_LEN/MS_*.
+# MAX_STEPS/TRACE_TIMEOUT_SECONDS, the HTTP layer reads MAX_CODE_LEN.
 MAX_CODE_LEN = 4000
 MAX_STEPS = 200
 TRACE_TIMEOUT_SECONDS = 5
-MS_MIN, MS_MAX = 200, 2000
 
 # The stdlib modules both GIF endpoints allow. This is shared *vocabulary*, not
 # policy: each endpoint still declares its own ALLOWED_IMPORTS (generate.py uses
@@ -84,6 +65,11 @@ def check_safe(source, allowed_imports):
     except SyntaxError as e:
         raise UnsafeCodeError(f"SyntaxError: {e}")
 
+    check_tree(tree, allowed_imports)
+
+
+def check_tree(tree: ast.Module, allowed_imports: set[str]) -> None:
+    """Apply the same checks to the parsed tree the canvas models will execute."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:

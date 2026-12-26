@@ -1,5 +1,5 @@
 """
-backend/render/panels.py — the panel layer (UI, Composite pattern).
+backend/views/panels.py — the panel layer (UI, Composite pattern).
 
 A rendered frame is a stack of panels, each a small object that knows how to
 draw ONE region (the code card, the variables card, the loop-progress list, a
@@ -8,7 +8,7 @@ y-coordinate just below what it drew so a composer can stack panels; panels that
 fill to the bottom of the frame return that bottom edge.
 
 Design rule enforced here: panels do not *compute*, they *draw*. The "which list
-element is current" decision is made in execution/loops.py and handed to
+element is current" decision is made in models/loops.py and handed to
 LoopListPanel as plain data; the DataFrame diff decision is the panel's only
 real branching and is kept local to DataFramePanel. Layout/geometry is owned by
 the composers (composer.py), which construct these panels with explicit
@@ -309,7 +309,7 @@ class DataFramePanel(Panel):
 
     Highlights brand-new columns and cells whose value changed since the
     previous step; filter-detected rows are marked kept/dropped. An array tied
-    to a detected boolean-mask filter (execution/masks.py, resolved in
+    to a detected boolean-mask filter (models/masks.py, resolved in
     composer.py's _compute_cell_masks) instead gets per-cell pass/fail marks
     via `cell_mask` — green fill for passing cells, greyed + struck-through
     text for failing ones, overriding the normal diff highlighting for that

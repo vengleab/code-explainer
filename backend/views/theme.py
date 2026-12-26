@@ -1,5 +1,5 @@
 """
-backend/render/theme.py — shared color palettes for the execution-GIF renderers.
+backend/views/theme.py — shared color palettes for the execution-GIF renderers.
 
 Single source of truth for both generate.py and generate_pandas.py, mirroring
 the frontend's styles/code-theme.css so the on-screen editor and the exported

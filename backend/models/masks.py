@@ -1,5 +1,5 @@
 """
-backend/execution/masks.py — detect boolean-mask array filters in a snippet's AST.
+backend/models/masks.py — detect boolean-mask array filters in a snippet's AST.
 
 Mirrors the "geometry from the AST, values from real execution" split described in
 CLAUDE.md's NumPy page section, applied here to the generic multi-step pandas/GIF
