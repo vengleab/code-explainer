@@ -51,7 +51,7 @@ function Editor({code, onChange, step, mode, changeMode}) {
       <button aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
         <Icon name="terminal"/>Output<Icon name="down" size={16}/>
       </button>
-      {!collapsed && <pre ref={stdout}>{step?.stdout || (!step?.error && <span>No output yet</span>)}
+      {!collapsed && <pre ref={stdout}>{step?.stdout || (!step?.error && <span>{step?.nextLine === null ? 'Nothing printed' : 'No output yet'}</span>)}
         {step?.error && <strong>{step.error}</strong>}</pre>}
     </section>
   </section>
@@ -179,7 +179,7 @@ export default function Walkthrough({theme, layout, layoutButton, splitRatio, sp
     <div className="lesson-head">
       <div className="lesson-title">
         <h1>{example?.name || 'Your code'}</h1>
-        <p>{code === MODES.python.defaultCode ? 'See how a for loop adds each number to a running total.' : 'Step through the code to see how each line changes the program.'}</p>
+        <p>{example?.description || (code === MODES.python.defaultCode ? 'See how a for loop adds each number to a running total.' : 'Step through the code to see how each line changes the program.')}</p>
       </div>
       <div className="lesson-buttons">
         <Select label="Load example" className="outline" value="" options={[['','Choose an example'], ...presets.map(p => [p.name, p.name])]}

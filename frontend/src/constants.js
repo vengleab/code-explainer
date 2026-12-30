@@ -10,6 +10,17 @@ for number in numbers:
     print(total)`,
     },
     {
+      name: 'Nested function calls',
+      description: 'Follow the result of plus into square, one call at a time.',
+      code: `def plus(a, b):
+    return a + b
+
+def square(a):
+    return a ** 2
+
+square(plus(4, 5))`,
+    },
+    {
       name: 'Loop & Print',
       code: `fruits = ['apple', 'banana', 'cherry']\n\nfor fruit in fruits:\n    print("-------------------")\n    print(fruit)`,
     },

@@ -65,10 +65,12 @@ class Tracer:
                               is_final=is_final, error=error)
 
     # ── template method ───────────────────────────────────────────────
-    def trace(self, source):
+    def trace(self, source, *, calls=None):
         """Execute `source` under the sandbox and return the list of Steps."""
         check_safe(source, self.allowed_imports)
         compiled = compile(source, self.filename, "exec")
+        if calls is not None:
+            calls.prepare(source)
         steps = []
         stdout_buffer = io.StringIO()
         start_time = time.monotonic()
@@ -90,6 +92,8 @@ class Tracer:
                 # effect of the *last* executed line is observable (line events
                 # snapshot *before* each line runs).
                 last_return_vars = self.snapshot(frame)
+            if calls is not None:
+                calls.observe(frame, event, arg, steps, stdout_buffer, self.snapshot)
             return tracer
 
         namespace = make_restricted_globals(self.allowed_imports)
@@ -107,6 +111,8 @@ class Tracer:
                 sys.settrace(previous_trace)
 
         final_vars = self.final_variables(namespace, last_return_vars, steps)
+        if calls is not None and last_return_vars is not None:
+            final_vars = last_return_vars
         steps.append(self.make_step(None, final_vars, stdout_buffer.getvalue(),
                                     is_final=True, error=error_message))
         return steps

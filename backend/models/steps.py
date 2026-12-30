@@ -63,3 +63,5 @@ class PythonStep(Step):
     the terminating pass, so the list renders fully done.
     """
     loop_indices: dict = field(default_factory=dict)
+    scope: int = 0
+    call: Optional[dict] = None

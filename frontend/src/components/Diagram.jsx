@@ -1,4 +1,5 @@
 import Icon from './Icon.jsx'
+import FunctionFlow, { CallExplanation, FunctionDefinition, callContext } from './FunctionFlow.jsx'
 
 function display(value) {
   if (value.items) return (value.start ? '[…, ' : '[') + value.items.join(', ') + ((value.start || 0) + value.items.length < value.length ? ', …' : '') + ']'
@@ -6,12 +7,15 @@ function display(value) {
   return value.text
 }
 
-function Explanation({step, previous, line, changes}) {
+function Explanation({step, previous, line, changes, context}) {
   const {loop, calculation: calc, variables: vars, error} = step
   const sequence = vars[loop?.name]
   const printed = step.stdout !== (previous?.stdout || '')
   const output = printed && step.stdout.slice(previous?.stdout.length || 0).trimEnd()
   if (error) return <><b>Execution stopped</b><p>{error}</p></>
+  if (context) return <CallExplanation {...{context, step, previous, changes}}/>
+  if (step.definition) return <><b>Define {step.definition.name}</b>
+    <p>Python remembers <code>{step.definition.name}({step.definition.parameters})</code>. The function body runs when it’s called.</p></>
   if (calc && vars[calc.out]) {
     const [a,b] = calc.operands
     const result = vars[calc.out].text
@@ -118,9 +122,12 @@ function ListDiagram({name, list, step, steps, seek}) {
 }
 
 export default function Diagram({step, code, index, steps, variables, seek}) {
-  const previous = steps[index-1]
+  const context = callContext(steps, index)
+  const previous = steps[index - 1]
+  const sameScope = previous?.scope === step.scope ? previous :
+    steps.slice(0, index).findLast(s => s.scope === step.scope)
   const vars = step.variables
-  const changes = Object.keys(vars).filter(k => JSON.stringify(previous?.variables[k]) !== JSON.stringify(vars[k]))
+  const changes = Object.keys(vars).filter(k => JSON.stringify(sameScope?.variables[k]) !== JSON.stringify(vars[k]))
   const line = code.split('\n')[step.line-1]?.trim() || ''
   const listName = step.loop?.name || Object.keys(vars).find(k => vars[k].items && !vars[k].shape)
   const list = vars[listName]
@@ -129,16 +136,18 @@ export default function Diagram({step, code, index, steps, variables, seek}) {
   const focus = changes.length && Object.values(vars).some(v => v.rows) ? changed : vars
   return <>
     <div className="diagram-area" key={variables ? 'variables' : index}>
-      {variables ? <Variables vars={vars} previous={previous} changes={changes}/> :
+      {variables ? <Variables vars={vars} previous={sameScope} changes={changes}/> :
+        context ? <FunctionFlow {...{context, seek, code}}/> :
+        step.definition ? <FunctionDefinition {...{steps, index, seek}}/> :
         list?.items?.length && listName && !Object.values(vars).some(v => v.rows) ?
           <ListDiagram name={listName} {...{list, step, steps, seek}}/> :
         calc && vars[calc.out] ? <Equation calc={calc} vars={vars}/> :
-        <Variables vars={focus} previous={previous} changes={changes}/>}
-      {!Object.keys(vars).length && <div className="no-values">{step.error ? 'Execution stopped on line ' + step.line : step.stdout || 'No variables yet'}</div>}
+        <Variables vars={focus} previous={sameScope} changes={changes}/>}
+      {(variables || (!context && !step.definition)) && !Object.keys(vars).length && <div className="no-values">{step.error ? 'Execution stopped on line ' + step.line : step.stdout || 'No variables yet'}</div>}
     </div>
     <div className={'explanation' + (step.error ? ' failed' : '')} aria-live="polite">
       <span className="hint-icon"><Icon name="bulb" size={21}/></span>
-      <div><span className="line-label">Line {step.line}</span><Explanation {...{step,previous,line,changes}}/></div>
+      <div><span className="line-label">Line {step.line}</span><Explanation {...{step,previous,line,changes,context}}/></div>
     </div>
   </>
 }

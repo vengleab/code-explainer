@@ -4,6 +4,7 @@ PythonVisualizer corrects loop headers and passes loop metadata to the composer.
 PandasVisualizer identifies array masks for cell highlighting.
 """
 if __package__ == "controllers":
+    from models.calls import CallTrace
     from models.loops import find_for_loops, fix_loop_headers
     from models.masks import find_array_mask_filters
     from models.tracer import PandasTracer, PythonTracer
@@ -11,6 +12,7 @@ if __package__ == "controllers":
     from views.composer import PandasComposer, PythonComposer
     from views.theme import get_palette
 else:
+    from ..models.calls import CallTrace
     from ..models.loops import find_for_loops, fix_loop_headers
     from ..models.masks import find_array_mask_filters
     from ..models.tracer import PandasTracer, PythonTracer
@@ -35,8 +37,9 @@ class Visualizer:
 
     # ── hooks ─────────────────────────────────────────────────────────
     def build_walkthrough(self, source):
-        steps = self.tracer_type(self.allowed_imports).trace(source)
-        return walkthrough(source, steps)
+        calls = CallTrace() if self.tracer_type is PythonTracer else None
+        steps = self.tracer_type(self.allowed_imports).trace(source, calls=calls)
+        return walkthrough(source, steps, calls)
 
     def _trace_and_analyze(self, source):
         """Return (steps, context). Override per mode."""

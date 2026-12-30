@@ -4,7 +4,7 @@ import reprlib
 
 from .loops import active_loop, find_for_loops, fix_loop_headers
 
-_OPERATORS = {ast.Add: "+", ast.Sub: "−", ast.Mult: "×", ast.Div: "÷", ast.Mod: "%", ast.FloorDiv: "//"}
+_OPERATORS = {ast.Add: "+", ast.Sub: "−", ast.Mult: "×", ast.Div: "÷", ast.Mod: "%", ast.FloorDiv: "//", ast.Pow: "**"}
 _MAX_ITEMS = 40
 
 
@@ -42,6 +42,12 @@ def _calculation(node, before, after):
             return None
     if type(op) not in _OPERATORS or type(after.get(out)) not in (int, float):
         return None
+    operands = _operands(left, right, before)
+    if operands:
+        return {"operands": operands, "symbol": _OPERATORS[type(op)], "out": out}
+
+
+def _operands(left, right, before):
     operands = []
     for term in (left, right):
         if isinstance(term, ast.Name):
@@ -53,26 +59,57 @@ def _calculation(node, before, after):
         if type(value) not in (int, float):
             return None
         operands.append({"label": label, "value": repr(value)[:120]})
-    return {"operands": operands, "symbol": _OPERATORS[type(op)], "out": out}
+    return operands
 
 
-def walkthrough(source, steps):
+def _return_formula(node, variables):
+    """Substitute the observed operands of a simple numeric return."""
+    if not isinstance(node, ast.Return) or not isinstance(node.value, ast.BinOp):
+        return None
+    expr = node.value
+    operands = _operands(expr.left, expr.right, variables)
+    if not operands or type(expr.op) not in _OPERATORS:
+        return None
+    left, right = (term["value"] for term in operands)
+    if isinstance(expr.op, ast.Pow) and left.startswith("-"):
+        left = f"({left})"
+    return f"{left} {_OPERATORS[type(expr.op)]} {right}"
+
+
+def walkthrough(source, steps, calls=None):
     """Pair adjacent trace events. The synthetic final event holds the last result."""
     loops = find_for_loops(source)
     if loops and hasattr(steps[0], "loop_indices"):
         fix_loop_headers(steps, loops, update_bindings=False)
-    statements = {n.lineno: n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.stmt)}
+    if calls:
+        steps = calls.expand(steps)
+    tree = calls.tree if calls else ast.parse(source)
+    statements = {n.lineno: n for n in ast.walk(tree) if isinstance(n, ast.stmt)}
+    definitions = {n.lineno: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     results = []
     for before, after in zip(steps, steps[1:]):
         positions = getattr(before, "loop_indices", {})
-        variables = {k: _preview(v, positions.get(k, 0)) for k, v in list(after.variables.items())[:20]}
+        event = getattr(before, "call", None)
+        returning = event and event["kind"] == "return"
+        state = before if returning or (after.error and getattr(before, "scope", 0)) else after
+        variables = {k: _preview(v, positions.get(k, 0)) for k, v in list(state.variables.items())[:20]}
         item = {"line": before.line, "variables": variables, "stdout": after.stdout[-2000:],
                 "error": after.error, "nextLine": after.line}
+        node = statements.get(before.line)
+        if event:
+            item["call"] = event
+            if returning:
+                event["formula"] = _return_formula(node, before.variables)
+        if before.line in definitions and not event:
+            definition = definitions[before.line]
+            item["definition"] = {"name": definition.name, "parameters": ast.unparse(definition.args)}
+        if getattr(state, "scope", 0):
+            item["scope"] = state.scope
         loop = active_loop(before.line, loops)
         if loop and loop.iterable_name in positions:
             item["loop"] = {"name": loop.iterable_name, "variable": loop.loop_var,
                             "index": positions[loop.iterable_name], "header": loop.header}
-        if not after.error:
-            item["calculation"] = _calculation(statements.get(before.line), before.variables, after.variables)
+        if not after.error and not event:
+            item["calculation"] = _calculation(node, before.variables, after.variables)
         results.append(item)
     return {"steps": results}
